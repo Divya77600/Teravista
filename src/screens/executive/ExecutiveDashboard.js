@@ -1,0 +1,336 @@
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform, StatusBar } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import { useAuth } from '../../context/AuthContext';
+import { getAssignedLeads } from '../../services/firestoreService';
+import { LEAD_STATUS } from '../../constants/constants';
+
+const ExecutiveDashboard = ({ navigation }) => {
+  const { userData, logout } = useAuth();
+  const [leads, setLeads] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      loadLeads();
+    }, [userData?.uid])
+  );
+
+  const loadLeads = async () => {
+    if (!userData?.uid) {
+      console.warn('loadLeads called without userData.uid');
+      setLeads([]);
+      setLoading(false);
+      return;
+    }
+    try {
+      setLoading(true);
+      const leadsData = await getAssignedLeads(userData?.uid);
+      console.log('ExecutiveDashboard - Loaded leads:', leadsData.length);
+      setLeads(leadsData);
+    } catch (error) {
+      console.error('Error loading leads:', error);
+      setLeads([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    Alert.alert(
+      'Logout',
+      'Are you sure you want to logout?',
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Logout',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await logout();
+            } catch (error) {
+              Alert.alert('Error', 'Failed to logout');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#007AFF" />
+      </View>
+    );
+  }
+
+  const stats = {
+    total: leads.length,
+    new: leads.filter(l => l.status === LEAD_STATUS.NEW).length,
+    contacted: leads.filter(l => l.status === LEAD_STATUS.CONTACTED).length,
+    qualified: leads.filter(l => l.status === LEAD_STATUS.QUALIFIED).length,
+    proposal: leads.filter(l => l.status === LEAD_STATUS.PROPOSAL).length,
+    won: leads.filter(l => l.status === LEAD_STATUS.WON).length,
+    lost: leads.filter(l => l.status === LEAD_STATUS.LOST).length,
+  };
+
+  const StatCard = ({ icon, title, value, color }) => (
+    <View style={styles.statCard}>
+      <View style={[styles.iconContainer, { backgroundColor: color }]}>
+        <Ionicons name={icon} size={24} color="#fff" />
+      </View>
+      <View style={styles.statInfo}>
+        <Text style={styles.statValue}>{value}</Text>
+        <Text style={styles.statTitle}>{title}</Text>
+      </View>
+    </View>
+  );
+
+  const recentLeads = leads.slice(0, 5);
+
+  return (
+    <ScrollView style={styles.container}>
+      <StatusBar barStyle="dark-content" />
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.welcomeText}>Welcome back,</Text>
+          <Text style={styles.userName}>{userData?.name || 'Executive'}</Text>
+          <Text style={styles.roleText}>Role: {userData?.role || 'Unknown'}</Text>
+        </View>
+        <TouchableOpacity style={styles.headerIcon} onPress={handleLogout}>
+          <Ionicons name="person-circle" size={40} color="#007AFF" />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.statsGrid}>
+        <StatCard icon="people" title="Total Leads" value={stats.total} color="#007AFF" />
+        <StatCard icon="person-add" title="New" value={stats.new} color="#34C759" />
+        <StatCard icon="checkmark-circle" title="Won" value={stats.won} color="#34C759" />
+        <StatCard icon="close-circle" title="Lost" value={stats.lost} color="#FF3B30" />
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Recent Leads</Text>
+          <TouchableOpacity onPress={() => navigation.navigate('My Leads')}>
+            <Text style={styles.seeAllText}>See All</Text>
+          </TouchableOpacity>
+        </View>
+
+        {recentLeads.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons name="document-text-outline" size={48} color="#ccc" />
+            <Text style={styles.emptyText}>No leads assigned yet</Text>
+          </View>
+        ) : (
+          recentLeads.map((lead) => (
+            <TouchableOpacity
+              key={lead.id}
+              style={styles.leadCard}
+              onPress={() => navigation.navigate('LeadDetail', { leadId: lead.id, leadData: lead })}
+            >
+              <View style={styles.leadHeader}>
+                <View style={styles.leadInfo}>
+                  <Text style={styles.leadName}>{lead.name}</Text>
+                  <Text style={styles.leadContact}>{lead.phone}</Text>
+                </View>
+                <View style={[styles.statusBadge, { backgroundColor: getStatusColor(lead.status) }]}>
+                  <Text style={styles.statusText}>{lead.status}</Text>
+                </View>
+              </View>
+              <View style={styles.leadDetails}>
+                <Text style={styles.leadDetail}>{lead.villaType || 'Not specified'}</Text>
+                <Text style={styles.leadDetail}>{lead.budget || 'Not specified'}</Text>
+              </View>
+            </TouchableOpacity>
+          ))
+        )}
+      </View>
+    </ScrollView>
+  );
+};
+
+const getStatusColor = (status) => {
+  switch (status) {
+    case LEAD_STATUS.NEW: return '#007AFF';
+    case LEAD_STATUS.CONTACTED: return '#5856D6';
+    case LEAD_STATUS.QUALIFIED: return '#FF9500';
+    case LEAD_STATUS.PROPOSAL: return '#FF2D55';
+    case LEAD_STATUS.WON: return '#34C759';
+    case LEAD_STATUS.LOST: return '#FF3B30';
+    default: return '#999';
+  }
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    paddingTop: Platform.OS === 'ios' ? 50 : 20,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  welcomeText: {
+    fontSize: 14,
+    color: '#666',
+  },
+  userName: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#333',
+    marginTop: 4,
+  },
+  roleText: {
+    fontSize: 12,
+    color: '#007AFF',
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  headerIcon: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#E3F2FD',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    padding: 15,
+    justifyContent: 'space-between',
+  },
+  statCard: {
+    width: '48%',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 15,
+    marginBottom: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  iconContainer: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  statInfo: {
+    flex: 1,
+  },
+  statValue: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  statTitle: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 2,
+  },
+  section: {
+    backgroundColor: '#fff',
+    margin: 15,
+    padding: 15,
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 15,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  seeAllText: {
+    fontSize: 14,
+    color: '#007AFF',
+    fontWeight: '600',
+  },
+  leadCard: {
+    backgroundColor: '#f9f9f9',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 10,
+  },
+  leadHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 8,
+  },
+  leadInfo: {
+    flex: 1,
+  },
+  leadName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 4,
+  },
+  leadContact: {
+    fontSize: 14,
+    color: '#666',
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  leadDetails: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  leadDetail: {
+    fontSize: 12,
+    color: '#666',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    paddingVertical: 30,
+  },
+  emptyText: {
+    fontSize: 14,
+    color: '#999',
+    marginTop: 10,
+  },
+});
+
+export default ExecutiveDashboard;

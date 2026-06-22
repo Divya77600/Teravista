@@ -1,0 +1,532 @@
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, StatusBar } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import { getAllLeads, deleteLead, assignLeadToExecutive, getAllUsers } from '../../services/firestoreService';
+import { syncLeadsFromGoogleSheet, syncLeadsToFirestore } from '../../services/googleSheetsService';
+import { LEAD_STATUS } from '../../constants/constants';
+
+const LeadManagementScreen = ({ navigation, route }) => {
+  const { executiveId, executiveName } = route.params || {};
+  const [leads, setLeads] = useState([]);
+  const [filteredLeads, setFilteredLeads] = useState([]);
+  const [executives, setExecutives] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+
+  useFocusEffect(
+    React.useCallback(() => {
+      loadLeads();
+      loadExecutives();
+    }, [executiveId])
+  );
+
+  useEffect(() => {
+    filterLeads();
+  }, [leads, searchQuery, statusFilter]);
+
+  const loadLeads = async () => {
+    try {
+      const leadsData = await getAllLeads();
+      // Filter leads by executiveId if provided
+      const filteredData = executiveId 
+        ? leadsData.filter(lead => lead.assignedTo === executiveId)
+        : leadsData;
+      setLeads(filteredData);
+    } catch (error) {
+      console.error('Error loading leads:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadExecutives = async () => {
+    try {
+      const users = await getAllUsers();
+      setExecutives(users);
+    } catch (error) {
+      console.error('Error loading executives:', error);
+    }
+  };
+
+  const filterLeads = () => {
+    let filtered = leads;
+
+    if (searchQuery) {
+      filtered = filtered.filter(lead =>
+        lead.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        lead.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        lead.phone?.includes(searchQuery)
+      );
+    }
+
+    if (statusFilter !== 'All') {
+      filtered = filtered.filter(lead => lead.status === statusFilter);
+    }
+
+    setFilteredLeads(filtered);
+  };
+
+  const handleDeleteLead = (leadId) => {
+    Alert.alert(
+      'Delete Lead',
+      'Are you sure you want to delete this lead?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteLead(leadId);
+              Alert.alert('Success', 'Lead deleted successfully');
+            } catch (error) {
+              Alert.alert('Error', 'Failed to delete lead');
+            }
+          }
+        }
+      ]
+    );
+  };
+
+  const handleSyncFromGoogleSheet = async () => {
+    try {
+      setSyncing(true);
+      Alert.alert('Sync Started', 'Fetching leads from Google Sheet...');
+      
+      // Fetch leads from Google Sheet
+      const sheetLeads = await syncLeadsFromGoogleSheet();
+      
+      if (sheetLeads.length === 0) {
+        Alert.alert('No Leads', 'No leads found in Google Sheet');
+        return;
+      }
+      
+      // Get existing leads for duplicate checking
+      const existingLeads = await getAllLeads();
+      
+      // Sync leads to Firestore with duplicate checking
+      const result = await syncLeadsToFirestore(sheetLeads, existingLeads);
+      
+      // Show results and refresh data
+      Alert.alert(
+        'Sync Complete',
+        `Synced: ${result.synced.length} leads\nSkipped (duplicates): ${result.skipped.length} leads`,
+        [
+          {
+            text: 'OK',
+            onPress: () => {
+              loadLeads(); // Refresh leads in current screen
+              // Navigate back to dashboard to refresh stats
+              if (!executiveId) {
+                navigation.navigate('Dashboard');
+              }
+            }
+          }
+        ]
+      );
+      
+    } catch (error) {
+      console.error('Error syncing from Google Sheet:', error);
+      Alert.alert('Sync Error', error.message || 'Failed to sync leads from Google Sheet');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleAssignLead = (leadId) => {
+    if (executives.length === 0) {
+      Alert.alert('No Executives', 'No executives available to assign');
+      return;
+    }
+
+    const executiveOptions = executives.map(exec => ({
+      text: exec.name,
+      onPress: async () => {
+        try {
+          // Use the executive's UID instead of document ID for assignment
+          await assignLeadToExecutive(leadId, exec.uid);
+          Alert.alert('Success', `Lead assigned to ${exec.name}`);
+        } catch (error) {
+          console.error('Error assigning lead:', error);
+          Alert.alert('Error', 'Failed to assign lead');
+        }
+      }
+    }));
+
+    Alert.alert(
+      'Assign Lead',
+      'Select an executive to assign this lead',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        ...executiveOptions
+      ]
+    );
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case LEAD_STATUS.NEW: return '#007AFF';
+      case LEAD_STATUS.CONTACTED: return '#5856D6';
+      case LEAD_STATUS.QUALIFIED: return '#FF9500';
+      case LEAD_STATUS.PROPOSAL: return '#FF2D55';
+      case LEAD_STATUS.WON: return '#34C759';
+      case LEAD_STATUS.LOST: return '#FF3B30';
+      default: return '#999';
+    }
+  };
+
+  const renderLeadItem = ({ item }) => (
+    <TouchableOpacity 
+      style={styles.leadCard}
+      onPress={() => navigation.navigate('AddEditLead', { leadId: item.id, leadData: item })}
+      activeOpacity={0.7}
+    >
+      <View style={styles.leadHeader}>
+        <View style={styles.leadInfo}>
+          <Text style={styles.leadName}>{item.name}</Text>
+          <Text style={styles.leadContact}>{item.email} • {item.phone}</Text>
+        </View>
+        <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) }]}>
+          <Text style={styles.statusText}>{item.status}</Text>
+        </View>
+      </View>
+
+      <View style={styles.leadDetails}>
+        <View style={styles.detailItem}>
+          <Ionicons name="home" size={16} color="#666" />
+          <Text style={styles.detailText}>{item.villaType || 'Not specified'}</Text>
+        </View>
+        <View style={styles.detailItem}>
+          <Ionicons name="cash" size={16} color="#666" />
+          <Text style={styles.detailText}>{item.budget || 'Not specified'}</Text>
+        </View>
+        <View style={styles.detailItem}>
+          <Ionicons name="person" size={16} color="#666" />
+          <Text style={styles.detailText}>
+            {item.assignedTo ? 'Assigned' : 'Unassigned'}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.leadActions}>
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={(e) => {
+            e.stopPropagation();
+            navigation.navigate('AddEditLead', { leadId: item.id, leadData: item });
+          }}
+        >
+          <Ionicons name="create-outline" size={20} color="#007AFF" />
+          <Text style={styles.actionText}>Edit</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={(e) => {
+            e.stopPropagation();
+            handleAssignLead(item.id);
+          }}
+        >
+          <Ionicons 
+            name={item.assignedTo ? "person-checkmark-outline" : "person-add-outline"} 
+            size={20} 
+            color={item.assignedTo ? "#34C759" : "#FF9500"} 
+          />
+          <Text style={styles.actionText}>{item.assignedTo ? 'Assigned' : 'Assign'}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={(e) => {
+            e.stopPropagation();
+            handleDeleteLead(item.id);
+          }}
+        >
+          <Ionicons name="trash-outline" size={20} color="#FF3B30" />
+          <Text style={styles.actionText}>Delete</Text>
+        </TouchableOpacity>
+      </View>
+    </TouchableOpacity>
+  );
+
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#007AFF" />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="dark-content" />
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.headerTitle}>
+            {executiveName ? `${executiveName}'s Leads` : 'Lead Management'}
+          </Text>
+          {executiveName && (
+            <TouchableOpacity onPress={() => navigation.goBack()}>
+              <Text style={styles.backText}>← Back to All Leads</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        <View style={styles.headerActions}>
+          {!executiveId && (
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={() => navigation.navigate('AddEditLead')}
+            >
+              <Ionicons name="add" size={24} color="#fff" />
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            style={styles.syncButton}
+            onPress={handleSyncFromGoogleSheet}
+            disabled={syncing}
+          >
+            {syncing ? (
+              <ActivityIndicator size={20} color="#fff" />
+            ) : (
+              <Ionicons name="refresh" size={20} color="#fff" />
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.searchContainer}>
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search leads..."
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        <TouchableOpacity
+          style={styles.filterButton}
+          onPress={() => {
+            const statuses = ['All', ...Object.values(LEAD_STATUS)];
+            Alert.alert(
+              'Filter by Status',
+              'Select a status',
+              statuses.map(status => ({
+                text: status,
+                onPress: () => setStatusFilter(status)
+              }))
+            );
+          }}
+        >
+          <Ionicons name="filter" size={20} color="#007AFF" />
+        </TouchableOpacity>
+      </View>
+
+      {statusFilter !== 'All' && (
+        <View style={styles.filterTag}>
+          <Text style={styles.filterTagText}>Status: {statusFilter}</Text>
+          <TouchableOpacity onPress={() => setStatusFilter('All')}>
+            <Ionicons name="close-circle" size={16} color="#FF3B30" />
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <FlatList
+        data={filteredLeads}
+        renderItem={renderLeadItem}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Ionicons name="document-text-outline" size={48} color="#ccc" />
+            <Text style={styles.emptyText}>No leads found</Text>
+          </View>
+        }
+      />
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    paddingTop: Platform.OS === 'ios' ? 50 : 20,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  headerTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  backText: {
+    fontSize: 14,
+    color: '#007AFF',
+    marginTop: 4,
+  },
+  addButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#007AFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  syncButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#34C759',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  searchContainer: {
+    flexDirection: 'row',
+    padding: 15,
+    backgroundColor: '#fff',
+  },
+  searchInput: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+    borderRadius: 8,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    fontSize: 16,
+    marginRight: 10,
+  },
+  filterButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: '#f5f5f5',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  filterTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E3F2FD',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginHorizontal: 15,
+    marginBottom: 10,
+    borderRadius: 16,
+    alignSelf: 'flex-start',
+  },
+  filterTagText: {
+    fontSize: 12,
+    color: '#007AFF',
+    marginRight: 6,
+  },
+  listContent: {
+    padding: 15,
+  },
+  leadCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 15,
+    marginBottom: 15,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  leadHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  leadInfo: {
+    flex: 1,
+  },
+  leadName: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 4,
+  },
+  leadContact: {
+    fontSize: 14,
+    color: '#666',
+  },
+  statusBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  leadDetails: {
+    flexDirection: 'row',
+    marginBottom: 12,
+  },
+  detailItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 15,
+  },
+  detailText: {
+    fontSize: 12,
+    color: '#666',
+    marginLeft: 4,
+  },
+  leadActions: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: '#e0e0e0',
+    paddingTop: 12,
+  },
+  actionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 20,
+  },
+  actionText: {
+    fontSize: 14,
+    marginLeft: 4,
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: '#999',
+    marginTop: 10,
+  },
+});
+
+export default LeadManagementScreen;
