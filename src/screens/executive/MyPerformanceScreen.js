@@ -149,7 +149,7 @@ const MyPerformanceScreen = () => {
 
         <View style={styles.progressBarContainer}>
           <View style={styles.progressBarLabel}>
-            <Text style={styles.progressBarLabelText}>Proposal</Text>
+            <Text style={styles.progressBarLabelText}>Site Visit</Text>
             <Text style={styles.progressBarLabelValue}>{stats?.proposal || 0}</Text>
           </View>
           <View style={styles.progressBar}>

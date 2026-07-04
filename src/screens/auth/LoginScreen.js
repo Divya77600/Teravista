@@ -37,7 +37,7 @@ const LoginScreen = ({ navigation }) => {
       />
       <View style={styles.overlay}>
         <View style={styles.header}>
-          <Text style={styles.title}>Tera Vista</Text>
+          <Text style={styles.title}>Terra Vista</Text>
           <Text style={styles.subtitle}>Lead Management CRM</Text>
         </View>
 

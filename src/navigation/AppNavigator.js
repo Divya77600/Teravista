@@ -13,7 +13,6 @@ import RegisterScreen from '../screens/auth/RegisterScreen';
 import AdminDashboard from '../screens/admin/AdminDashboard';
 import LeadManagementScreen from '../screens/admin/LeadManagementScreen';
 import AddEditLeadScreen from '../screens/admin/AddEditLeadScreen';
-import ReportsScreen from '../screens/admin/ReportsScreen';
 import ExecutivePerformanceScreen from '../screens/admin/ExecutivePerformanceScreen';
 
 // Executive Screens
@@ -35,8 +34,6 @@ const AdminTabs = () => (
           iconName = focused ? 'home' : 'home-outline';
         } else if (route.name === 'Leads') {
           iconName = focused ? 'people' : 'people-outline';
-        } else if (route.name === 'Reports') {
-          iconName = focused ? 'bar-chart' : 'bar-chart-outline';
         } else if (route.name === 'Performance') {
           iconName = focused ? 'trending-up' : 'trending-up-outline';
         }
@@ -49,7 +46,6 @@ const AdminTabs = () => (
   >
     <Tab.Screen name="Dashboard" component={AdminDashboard} />
     <Tab.Screen name="Leads" component={LeadManagementScreen} />
-    <Tab.Screen name="Reports" component={ReportsScreen} />
     <Tab.Screen name="Performance" component={ExecutivePerformanceScreen} />
   </Tab.Navigator>
 );
@@ -113,28 +109,53 @@ const AppNavigator = () => {
               component={AdminTabs} 
               options={{ headerShown: false }}
             />
-            <Stack.Screen 
-              name="AddEditLead" 
+            <Stack.Screen
+              name="ExecutiveLeads"
+              component={LeadManagementScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="AddEditLead"
               component={AddEditLeadScreen}
               options={{ title: 'Manage Lead' }}
+            />
+            <Stack.Screen
+              name="LeadDetail"
+              component={LeadDetailScreen}
+              options={{ title: 'Lead Details' }}
+            />
+            <Stack.Screen
+              name="AddFollowUp"
+              component={AddFollowUpScreen}
+              options={{ title: 'Add Follow-up' }}
             />
           </>
         ) : (
           <>
-            <Stack.Screen 
-              name="ExecutiveTabs" 
-              component={ExecutiveTabs} 
+            <Stack.Screen
+              name="ExecutiveTabs"
+              component={ExecutiveTabs}
               options={{ headerShown: false }}
             />
-            <Stack.Screen 
-              name="LeadDetail" 
+            <Stack.Screen
+              name="FilteredLeads"
+              component={MyLeadsScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="LeadDetail"
               component={LeadDetailScreen}
               options={{ title: 'Lead Details' }}
             />
-            <Stack.Screen 
-              name="AddFollowUp" 
+            <Stack.Screen
+              name="AddFollowUp"
               component={AddFollowUpScreen}
               options={{ title: 'Add Follow-up' }}
+            />
+            <Stack.Screen
+              name="AddEditLead"
+              component={AddEditLeadScreen}
+              options={{ title: 'Manage Lead' }}
             />
           </>
         )}

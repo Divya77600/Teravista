@@ -65,7 +65,7 @@ const RegisterScreen = ({ navigation }) => {
       />
       <View style={styles.overlay}>
         <View style={styles.header}>
-          <Text style={styles.title}>Tera Vista</Text>
+          <Text style={styles.title}>Terra Vista</Text>
           <Text style={styles.subtitle}>Create Account</Text>
         </View>
 

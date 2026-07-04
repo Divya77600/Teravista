@@ -16,6 +16,16 @@ import {
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 
+// Convert a createdAt value to milliseconds. Handles Firestore Timestamp
+// objects (serverTimestamp), plain {seconds} objects, ISO strings and Dates.
+const toMillis = (value) => {
+  if (!value) return 0;
+  if (typeof value.toDate === 'function') return value.toDate().getTime();
+  if (typeof value.seconds === 'number') return value.seconds * 1000;
+  const t = new Date(value).getTime();
+  return isNaN(t) ? 0 : t;
+};
+
 // Lead Services
 export const createLead = async (leadData) => {
   try {
@@ -67,12 +77,8 @@ export const getAllLeads = async () => {
     const q = query(collection(db, 'leads'));
     const snapshot = await getDocs(q);
     const leads = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-    // Sort by createdAt in descending order in JavaScript
-    leads.sort((a, b) => {
-      const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return dateB - dateA;
-    });
+    // Sort by createdAt in descending order (newest first)
+    leads.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
     console.log('Fetched all leads:', leads.length);
     return leads;
   } catch (error) {
@@ -93,12 +99,8 @@ export const getAssignedLeads = async (executiveId) => {
     );
     const snapshot = await getDocs(q);
     const leads = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-    // Sort by createdAt in descending order in JavaScript
-    leads.sort((a, b) => {
-      const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return dateB - dateA;
-    });
+    // Sort by createdAt in descending order (newest first)
+    leads.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
     console.log('Fetched assigned leads:', leads.length);
     return leads;
   } catch (error) {
@@ -338,7 +340,7 @@ export const getLeadStatistics = async () => {
       new: leads.filter(l => l.status === 'New').length,
       contacted: leads.filter(l => l.status === 'Contacted').length,
       qualified: leads.filter(l => l.status === 'Qualified').length,
-      proposal: leads.filter(l => l.status === 'Proposal').length,
+      proposal: leads.filter(l => l.status === 'Site Visit').length,
       won: leads.filter(l => l.status === 'Won').length,
       lost: leads.filter(l => l.status === 'Lost').length,
       assigned: leads.filter(l => l.assignedTo).length,

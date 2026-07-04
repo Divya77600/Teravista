@@ -5,22 +5,27 @@ import { useFocusEffect } from '@react-navigation/native';
 import { getAllLeads, deleteLead, assignLeadToExecutive, getAllUsers } from '../../services/firestoreService';
 import { syncLeadsFromGoogleSheet, syncLeadsToFirestore } from '../../services/googleSheetsService';
 import { LEAD_STATUS } from '../../constants/constants';
+import { exportLeadsToCsv } from '../../utils/exportLeads';
+
+const PAGE_SIZE = 10;
 
 const LeadManagementScreen = ({ navigation, route }) => {
-  const { executiveId, executiveName } = route.params || {};
+  const { executiveId, executiveName, presetStatus, assignmentFilter, filterTitle } = route.params || {};
+  const isDrillDown = !!(executiveId || presetStatus || assignmentFilter);
   const [leads, setLeads] = useState([]);
   const [filteredLeads, setFilteredLeads] = useState([]);
   const [executives, setExecutives] = useState([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
+  const [statusFilter, setStatusFilter] = useState(presetStatus || 'All');
+  const [currentPage, setCurrentPage] = useState(1);
 
   useFocusEffect(
     React.useCallback(() => {
       loadLeads();
       loadExecutives();
-    }, [executiveId])
+    }, [executiveId, assignmentFilter])
   );
 
   useEffect(() => {
@@ -31,9 +36,15 @@ const LeadManagementScreen = ({ navigation, route }) => {
     try {
       const leadsData = await getAllLeads();
       // Filter leads by executiveId if provided
-      const filteredData = executiveId 
+      let filteredData = executiveId
         ? leadsData.filter(lead => lead.assignedTo === executiveId)
         : leadsData;
+      // Filter by assignment state when coming from the Assigned/Unassigned cards
+      if (assignmentFilter === 'assigned') {
+        filteredData = filteredData.filter(lead => !!lead.assignedTo);
+      } else if (assignmentFilter === 'unassigned') {
+        filteredData = filteredData.filter(lead => !lead.assignedTo);
+      }
       setLeads(filteredData);
     } catch (error) {
       console.error('Error loading leads:', error);
@@ -67,6 +78,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
     }
 
     setFilteredLeads(filtered);
+    setCurrentPage(1); // reset to first page whenever filters change
   };
 
   const handleDeleteLead = (leadId) => {
@@ -179,9 +191,9 @@ const LeadManagementScreen = ({ navigation, route }) => {
   };
 
   const renderLeadItem = ({ item }) => (
-    <TouchableOpacity 
+    <TouchableOpacity
       style={styles.leadCard}
-      onPress={() => navigation.navigate('AddEditLead', { leadId: item.id, leadData: item })}
+      onPress={() => navigation.navigate('LeadDetail', { leadId: item.id, leadData: item })}
       activeOpacity={0.7}
     >
       <View style={styles.leadHeader}>
@@ -260,22 +272,53 @@ const LeadManagementScreen = ({ navigation, route }) => {
     );
   }
 
+  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / PAGE_SIZE));
+  const pageLeads = filteredLeads.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const renderPagination = () => {
+    if (filteredLeads.length <= PAGE_SIZE) return null;
+    return (
+      <View style={styles.pagination}>
+        <TouchableOpacity
+          style={[styles.pageButton, currentPage === 1 && styles.pageButtonDisabled]}
+          onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
+          disabled={currentPage === 1}
+        >
+          <Ionicons name="chevron-back" size={18} color={currentPage === 1 ? '#bbb' : '#007AFF'} />
+          <Text style={[styles.pageButtonText, currentPage === 1 && styles.pageButtonTextDisabled]}>Prev</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.pageIndicator}>Page {currentPage} of {totalPages}</Text>
+
+        <TouchableOpacity
+          style={[styles.pageButton, currentPage === totalPages && styles.pageButtonDisabled]}
+          onPress={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+          disabled={currentPage === totalPages}
+        >
+          <Text style={[styles.pageButtonText, currentPage === totalPages && styles.pageButtonTextDisabled]}>Next</Text>
+          <Ionicons name="chevron-forward" size={18} color={currentPage === totalPages ? '#bbb' : '#007AFF'} />
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
       <View style={styles.header}>
-        <View>
+        <View style={styles.headerLeft}>
           <Text style={styles.headerTitle}>
-            {executiveName ? `${executiveName}'s Leads` : 'Lead Management'}
+            {filterTitle || (executiveName ? `${executiveName}'s Leads` : 'Leads')}
           </Text>
-          {executiveName && (
+          <Text style={styles.headerSubtitle}>{filteredLeads.length} leads</Text>
+          {isDrillDown && (
             <TouchableOpacity onPress={() => navigation.goBack()}>
-              <Text style={styles.backText}>← Back to All Leads</Text>
+              <Text style={styles.backText}>← Back</Text>
             </TouchableOpacity>
           )}
         </View>
         <View style={styles.headerActions}>
-          {!executiveId && (
+          {!isDrillDown && (
             <TouchableOpacity
               style={styles.addButton}
               onPress={() => navigation.navigate('AddEditLead')}
@@ -283,6 +326,12 @@ const LeadManagementScreen = ({ navigation, route }) => {
               <Ionicons name="add" size={24} color="#fff" />
             </TouchableOpacity>
           )}
+          <TouchableOpacity
+            style={styles.exportButton}
+            onPress={() => exportLeadsToCsv(filteredLeads, executives)}
+          >
+            <Ionicons name="share-outline" size={20} color="#fff" />
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.syncButton}
             onPress={handleSyncFromGoogleSheet}
@@ -332,10 +381,11 @@ const LeadManagementScreen = ({ navigation, route }) => {
       )}
 
       <FlatList
-        data={filteredLeads}
+        data={pageLeads}
         renderItem={renderLeadItem}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
+        ListFooterComponent={renderPagination}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <Ionicons name="document-text-outline" size={48} color="#ccc" />
@@ -372,6 +422,11 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#333',
   },
+  headerSubtitle: {
+    fontSize: 14,
+    color: '#666',
+    marginTop: 4,
+  },
   backText: {
     fontSize: 14,
     color: '#007AFF',
@@ -390,6 +445,10 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
   },
+  headerLeft: {
+    flexShrink: 1,
+    marginRight: 10,
+  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -400,6 +459,19 @@ const styles = StyleSheet.create({
     height: 50,
     borderRadius: 25,
     backgroundColor: '#34C759',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  exportButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#FF9500',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
@@ -448,6 +520,38 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 15,
+  },
+  pagination: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 4,
+  },
+  pageButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#E3F2FD',
+  },
+  pageButtonDisabled: {
+    backgroundColor: '#f0f0f0',
+  },
+  pageButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#007AFF',
+    marginHorizontal: 2,
+  },
+  pageButtonTextDisabled: {
+    color: '#bbb',
+  },
+  pageIndicator: {
+    fontSize: 14,
+    color: '#666',
+    fontWeight: '500',
   },
   leadCard: {
     backgroundColor: '#fff',

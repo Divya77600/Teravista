@@ -143,7 +143,7 @@ const ReportsScreen = () => {
           <View style={styles.chartRow}>
             <View style={styles.chartLabel}>
               <View style={[styles.chartDot, { backgroundColor: '#FF2D55' }]} />
-              <Text style={styles.chartLabelText}>Proposal</Text>
+              <Text style={styles.chartLabelText}>Site Visit</Text>
             </View>
             <Text style={styles.chartValue}>{stats.proposal}</Text>
             <View style={styles.chartBar}>
@@ -188,7 +188,7 @@ const ReportsScreen = () => {
               {stats.new} → {stats.contacted} → {stats.qualified} → {stats.proposal} → {stats.won}
             </Text>
             <Text style={styles.metricSubtext}>
-              New → Contacted → Qualified → Proposal → Won
+              New → Contacted → Qualified → Site Visit → Won
             </Text>
           </View>
         </View>

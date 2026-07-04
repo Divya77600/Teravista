@@ -1,21 +1,19 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator, Platform, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { addFollowUp, updateLead, updateUserPerformance } from '../../services/firestoreService';
-import { useAuth } from '../../context/AuthContext';
-import { FOLLOW_UP_TYPES, LEAD_STATUS } from '../../constants/constants';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { addFollowUp } from '../../services/firestoreService';
+import { FOLLOW_UP_TYPES } from '../../constants/constants';
 
 const AddFollowUpScreen = ({ route, navigation }) => {
   const { leadId, leadData } = route.params;
-  const { userData } = useAuth();
   const [loading, setLoading] = useState(false);
   const [isDatePickerVisible, setDatePickerVisible] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [formData, setFormData] = useState({
     type: FOLLOW_UP_TYPES.CALL,
     notes: '',
-    nextFollowUpDate: '',
-    outcome: ''
+    nextFollowUpDate: ''
   });
 
   const handleSubmit = async () => {
@@ -27,32 +25,6 @@ const AddFollowUpScreen = ({ route, navigation }) => {
     setLoading(true);
     try {
       await addFollowUp(leadId, formData);
-      
-      // Update lead status if outcome is provided
-      if (formData.outcome) {
-        let newStatus = leadData.status;
-        if (formData.outcome === 'Interested') {
-          newStatus = LEAD_STATUS.QUALIFIED;
-        } else if (formData.outcome === 'Not Interested') {
-          newStatus = LEAD_STATUS.LOST;
-        }
-        
-        await updateLead(leadId, { status: newStatus });
-        
-        // Update executive performance
-        if (newStatus === LEAD_STATUS.WON) {
-          await updateUserPerformance(userData.uid, {
-            leadsClosed: (userData.leadsClosed || 0) + 1,
-            leadsWon: (userData.leadsWon || 0) + 1
-          });
-        } else if (newStatus === LEAD_STATUS.LOST) {
-          await updateUserPerformance(userData.uid, {
-            leadsClosed: (userData.leadsClosed || 0) + 1,
-            leadsLost: (userData.leadsLost || 0) + 1
-          });
-        }
-      }
-      
       Alert.alert('Success', 'Follow-up added successfully');
       navigation.goBack();
     } catch (error) {
@@ -73,30 +45,27 @@ const AddFollowUpScreen = ({ route, navigation }) => {
     );
   };
 
-  const showOutcomePicker = () => {
-    const outcomes = ['Interested', 'Not Interested', 'Follow-up Required', 'No Response'];
-    Alert.alert(
-      'Select Outcome',
-      'Choose the outcome of this follow-up',
-      outcomes.map(outcome => ({
-        text: outcome,
-        onPress: () => setFormData({ ...formData, outcome })
-      }))
-    );
-  };
-
   const showDatePicker = () => {
+    setSelectedDate(formData.nextFollowUpDate ? new Date(formData.nextFollowUpDate) : new Date());
     setDatePickerVisible(true);
   };
 
-  const handleDateSelect = (daysOffset) => {
-    const newDate = new Date();
-    newDate.setDate(newDate.getDate() + daysOffset);
-    setSelectedDate(newDate);
-    setFormData({ 
-      ...formData, 
-      nextFollowUpDate: newDate.toISOString() 
-    });
+  const onChangeDate = (event, date) => {
+    if (Platform.OS === 'android') {
+      // Android shows a native dialog; close it and commit the chosen date
+      setDatePickerVisible(false);
+      if (event.type === 'set' && date) {
+        setSelectedDate(date);
+        setFormData((prev) => ({ ...prev, nextFollowUpDate: date.toISOString() }));
+      }
+    } else if (date) {
+      // iOS picker is inline; just track the selection until the user taps Done
+      setSelectedDate(date);
+    }
+  };
+
+  const confirmIosDate = () => {
+    setFormData((prev) => ({ ...prev, nextFollowUpDate: selectedDate.toISOString() }));
     setDatePickerVisible(false);
   };
 
@@ -125,14 +94,6 @@ const AddFollowUpScreen = ({ route, navigation }) => {
             numberOfLines={4}
           />
         </View>
-
-        <TouchableOpacity style={styles.pickerContainer} onPress={showOutcomePicker}>
-          <Text style={styles.label}>Outcome</Text>
-          <View style={styles.pickerValue}>
-            <Text style={styles.pickerText}>{formData.outcome || 'Select outcome...'}</Text>
-            <Ionicons name="chevron-down" size={20} color="#666" />
-          </View>
-        </TouchableOpacity>
 
         <TouchableOpacity style={styles.pickerContainer} onPress={showDatePicker}>
           <Text style={styles.label}>Next Follow-up Date</Text>
@@ -166,8 +127,18 @@ const AddFollowUpScreen = ({ route, navigation }) => {
         </TouchableOpacity>
       </View>
 
+      {Platform.OS === 'android' && isDatePickerVisible && (
+        <DateTimePicker
+          value={selectedDate}
+          mode="date"
+          display="default"
+          minimumDate={new Date()}
+          onChange={onChangeDate}
+        />
+      )}
+
       <Modal
-        visible={isDatePickerVisible}
+        visible={Platform.OS === 'ios' && isDatePickerVisible}
         transparent={true}
         animationType="slide"
         onRequestClose={() => setDatePickerVisible(false)}
@@ -175,50 +146,21 @@ const AddFollowUpScreen = ({ route, navigation }) => {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Select Follow-up Date</Text>
-            
-            <TouchableOpacity 
-              style={styles.dateOption}
-              onPress={() => handleDateSelect(1)}
-            >
-              <Text style={styles.dateOptionText}>Tomorrow</Text>
+
+            <DateTimePicker
+              value={selectedDate}
+              mode="date"
+              display="inline"
+              minimumDate={new Date()}
+              onChange={onChangeDate}
+              style={styles.iosPicker}
+            />
+
+            <TouchableOpacity style={styles.doneButton} onPress={confirmIosDate}>
+              <Text style={styles.doneButtonText}>Done</Text>
             </TouchableOpacity>
-            
-            <TouchableOpacity 
-              style={styles.dateOption}
-              onPress={() => handleDateSelect(3)}
-            >
-              <Text style={styles.dateOptionText}>In 3 days</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity 
-              style={styles.dateOption}
-              onPress={() => handleDateSelect(7)}
-            >
-              <Text style={styles.dateOptionText}>In 1 week</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity 
-              style={styles.dateOption}
-              onPress={() => handleDateSelect(14)}
-            >
-              <Text style={styles.dateOptionText}>In 2 weeks</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity 
-              style={styles.dateOption}
-              onPress={() => handleDateSelect(30)}
-            >
-              <Text style={styles.dateOptionText}>In 1 month</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity 
-              style={styles.dateOption}
-              onPress={() => handleDateSelect(0)}
-            >
-              <Text style={styles.dateOptionText}>Today</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity 
+
+            <TouchableOpacity
               style={styles.cancelModalButton}
               onPress={() => setDatePickerVisible(false)}
             >
@@ -335,7 +277,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 12,
     padding: 20,
-    width: '80%',
+    width: '90%',
     maxHeight: '80%',
   },
   modalTitle: {
@@ -345,17 +287,21 @@ const styles = StyleSheet.create({
     marginBottom: 15,
     textAlign: 'center',
   },
-  dateOption: {
-    backgroundColor: '#f5f5f5',
+  iosPicker: {
+    alignSelf: 'center',
+    marginBottom: 10,
+  },
+  doneButton: {
+    backgroundColor: '#007AFF',
     padding: 15,
     borderRadius: 8,
-    marginBottom: 10,
     alignItems: 'center',
+    marginTop: 5,
   },
-  dateOptionText: {
+  doneButtonText: {
+    color: '#fff',
     fontSize: 16,
-    color: '#333',
-    fontWeight: '500',
+    fontWeight: 'bold',
   },
   cancelModalButton: {
     marginTop: 10,

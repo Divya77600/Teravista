@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useFocusEffect } from '@react-navigation/native';
 import { getLeadStatistics, getAllUsers } from '../../services/firestoreService';
+import { LEAD_STATUS } from '../../constants/constants';
 
 const AdminDashboard = ({ navigation }) => {
   const { logout, userData } = useAuth();
@@ -62,8 +63,8 @@ const AdminDashboard = ({ navigation }) => {
     );
   }
 
-  const StatCard = ({ icon, title, value, color }) => (
-    <View style={styles.statCard}>
+  const StatCard = ({ icon, title, value, color, onPress }) => (
+    <TouchableOpacity style={styles.statCard} onPress={onPress} activeOpacity={0.7}>
       <View style={[styles.iconContainer, { backgroundColor: color }]}>
         <Ionicons name={icon} size={24} color="#fff" />
       </View>
@@ -71,7 +72,7 @@ const AdminDashboard = ({ navigation }) => {
         <Text style={styles.statValue}>{value}</Text>
         <Text style={styles.statTitle}>{title}</Text>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 
   return (
@@ -89,12 +90,48 @@ const AdminDashboard = ({ navigation }) => {
       </View>
 
       <View style={styles.statsGrid}>
-        <StatCard icon="people" title="Total Leads" value={stats?.total || 0} color="#007AFF" />
-        <StatCard icon="person-add" title="New Leads" value={stats?.new || 0} color="#34C759" />
-        <StatCard icon="checkmark-circle" title="Won" value={stats?.won || 0} color="#34C759" />
-        <StatCard icon="close-circle" title="Lost" value={stats?.lost || 0} color="#FF3B30" />
-        <StatCard icon="person" title="Assigned" value={stats?.assigned || 0} color="#FF9500" />
-        <StatCard icon="person-remove" title="Unassigned" value={stats?.unassigned || 0} color="#FF3B30" />
+        <StatCard
+          icon="people"
+          title="Total Leads"
+          value={stats?.total || 0}
+          color="#007AFF"
+          onPress={() => navigation.navigate('Leads')}
+        />
+        <StatCard
+          icon="person-add"
+          title="New Leads"
+          value={stats?.new || 0}
+          color="#34C759"
+          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.NEW, filterTitle: 'New Leads' })}
+        />
+        <StatCard
+          icon="checkmark-circle"
+          title="Won"
+          value={stats?.won || 0}
+          color="#34C759"
+          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.WON, filterTitle: 'Won Leads' })}
+        />
+        <StatCard
+          icon="close-circle"
+          title="Lost"
+          value={stats?.lost || 0}
+          color="#FF3B30"
+          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.LOST, filterTitle: 'Lost Leads' })}
+        />
+        <StatCard
+          icon="person"
+          title="Assigned"
+          value={stats?.assigned || 0}
+          color="#FF9500"
+          onPress={() => navigation.navigate('ExecutiveLeads', { assignmentFilter: 'assigned', filterTitle: 'Assigned Leads' })}
+        />
+        <StatCard
+          icon="person-remove"
+          title="Unassigned"
+          value={stats?.unassigned || 0}
+          color="#FF3B30"
+          onPress={() => navigation.navigate('ExecutiveLeads', { assignmentFilter: 'unassigned', filterTitle: 'Unassigned Leads' })}
+        />
       </View>
 
       <View style={styles.quickActions}>
@@ -131,7 +168,7 @@ const AdminDashboard = ({ navigation }) => {
           </View>
           <View style={styles.statusItem}>
             <View style={[styles.statusDot, { backgroundColor: '#FF2D55' }]} />
-            <Text style={styles.statusText}>Proposal: {stats?.proposal || 0}</Text>
+            <Text style={styles.statusText}>Site Visit: {stats?.proposal || 0}</Text>
           </View>
           <View style={styles.statusItem}>
             <View style={[styles.statusDot, { backgroundColor: '#34C759' }]} />
@@ -150,24 +187,38 @@ const AdminDashboard = ({ navigation }) => {
           <Text style={styles.noDataText}>No executives registered yet</Text>
         ) : (
           executives.map((executive) => (
-            <TouchableOpacity 
-              key={executive.id} 
+            <TouchableOpacity
+              key={executive.id}
               style={styles.executiveCard}
-              onPress={() => navigation.navigate('Leads', { executiveId: executive.uid, executiveName: executive.name })}
+              onPress={() => navigation.navigate('ExecutiveLeads', { executiveId: executive.uid, executiveName: executive.name })}
               activeOpacity={0.7}
             >
-              <View style={styles.executiveInfo}>
-                <Ionicons name="person-circle" size={40} color="#007AFF" />
-                <View style={styles.executiveDetails}>
-                  <Text style={styles.executiveName}>{executive.name}</Text>
-                  <Text style={styles.executiveEmail}>{executive.email}</Text>
+              <View style={styles.executiveHeader}>
+                <View style={styles.executiveInfo}>
+                  <View style={styles.avatar}>
+                    <Ionicons name="person" size={22} color="#007AFF" />
+                  </View>
+                  <View style={styles.executiveDetails}>
+                    <Text style={styles.executiveName}>{executive.name}</Text>
+                    <Text style={styles.executiveEmail} numberOfLines={1}>{executive.email}</Text>
+                  </View>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#bbb" />
+              </View>
+              <View style={styles.executiveStatsRow}>
+                <View style={[styles.statPill, { backgroundColor: '#FFF3E0' }]}>
+                  <Ionicons name="briefcase-outline" size={14} color="#FF9500" />
+                  <Text style={[styles.statPillText, { color: '#FF9500' }]}>
+                    Assigned: {executive.totalLeadsAssigned || 0}
+                  </Text>
+                </View>
+                <View style={[styles.statPill, { backgroundColor: '#E8F8EE' }]}>
+                  <Ionicons name="checkmark-done-outline" size={14} color="#34C759" />
+                  <Text style={[styles.statPillText, { color: '#34C759' }]}>
+                    Closed: {executive.leadsClosed || 0}
+                  </Text>
                 </View>
               </View>
-              <View style={styles.executiveStats}>
-                <Text style={styles.executiveStat}>Assigned: {executive.totalLeadsAssigned || 0}</Text>
-                <Text style={styles.executiveStat}>Closed: {executive.leadsClosed || 0}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color="#999" style={styles.chevronIcon} />
             </TouchableOpacity>
           ))
         )}
@@ -326,20 +377,34 @@ const styles = StyleSheet.create({
     color: '#333',
   },
   executiveCard: {
+    backgroundColor: '#fafafa',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#eee',
+  },
+  executiveHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
+    justifyContent: 'space-between',
   },
   executiveInfo: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
   },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#E3F2FD',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   executiveDetails: {
     marginLeft: 12,
+    flex: 1,
   },
   executiveName: {
     fontSize: 16,
@@ -351,16 +416,22 @@ const styles = StyleSheet.create({
     color: '#666',
     marginTop: 2,
   },
-  executiveStats: {
-    alignItems: 'flex-end',
+  executiveStatsRow: {
+    flexDirection: 'row',
+    marginTop: 12,
   },
-  executiveStat: {
+  statPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    marginRight: 8,
+  },
+  statPillText: {
     fontSize: 12,
-    color: '#666',
-    marginBottom: 2,
-  },
-  chevronIcon: {
-    marginLeft: 10,
+    fontWeight: '600',
+    marginLeft: 4,
   },
   noDataText: {
     fontSize: 14,

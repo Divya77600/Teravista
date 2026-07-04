@@ -79,8 +79,8 @@ const ExecutiveDashboard = ({ navigation }) => {
     lost: leads.filter(l => l.status === LEAD_STATUS.LOST).length,
   };
 
-  const StatCard = ({ icon, title, value, color }) => (
-    <View style={styles.statCard}>
+  const StatCard = ({ icon, title, value, color, onPress }) => (
+    <TouchableOpacity style={styles.statCard} onPress={onPress} activeOpacity={0.7}>
       <View style={[styles.iconContainer, { backgroundColor: color }]}>
         <Ionicons name={icon} size={24} color="#fff" />
       </View>
@@ -88,7 +88,7 @@ const ExecutiveDashboard = ({ navigation }) => {
         <Text style={styles.statValue}>{value}</Text>
         <Text style={styles.statTitle}>{title}</Text>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 
   const recentLeads = leads.slice(0, 5);
@@ -108,10 +108,34 @@ const ExecutiveDashboard = ({ navigation }) => {
       </View>
 
       <View style={styles.statsGrid}>
-        <StatCard icon="people" title="Total Leads" value={stats.total} color="#007AFF" />
-        <StatCard icon="person-add" title="New" value={stats.new} color="#34C759" />
-        <StatCard icon="checkmark-circle" title="Won" value={stats.won} color="#34C759" />
-        <StatCard icon="close-circle" title="Lost" value={stats.lost} color="#FF3B30" />
+        <StatCard
+          icon="people"
+          title="Total Leads"
+          value={stats.total}
+          color="#007AFF"
+          onPress={() => navigation.navigate('My Leads')}
+        />
+        <StatCard
+          icon="person-add"
+          title="New"
+          value={stats.new}
+          color="#34C759"
+          onPress={() => navigation.navigate('FilteredLeads', { presetStatus: LEAD_STATUS.NEW, filterTitle: 'New Leads' })}
+        />
+        <StatCard
+          icon="checkmark-circle"
+          title="Won"
+          value={stats.won}
+          color="#34C759"
+          onPress={() => navigation.navigate('FilteredLeads', { presetStatus: LEAD_STATUS.WON, filterTitle: 'Won Leads' })}
+        />
+        <StatCard
+          icon="close-circle"
+          title="Lost"
+          value={stats.lost}
+          color="#FF3B30"
+          onPress={() => navigation.navigate('FilteredLeads', { presetStatus: LEAD_STATUS.LOST, filterTitle: 'Lost Leads' })}
+        />
       </View>
 
       <View style={styles.section}>

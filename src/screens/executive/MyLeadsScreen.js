@@ -1,18 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, TextInput, Platform } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { getAssignedLeads } from '../../services/firestoreService';
 import { LEAD_STATUS } from '../../constants/constants';
+import { exportLeadsToCsv } from '../../utils/exportLeads';
 
-const MyLeadsScreen = ({ navigation }) => {
+const PAGE_SIZE = 10;
+
+const MyLeadsScreen = ({ navigation, route }) => {
+  const { presetStatus, filterTitle } = route.params || {};
+  const isDrillDown = !!presetStatus;
   const { userData } = useAuth();
   const [leads, setLeads] = useState([]);
   const [filteredLeads, setFilteredLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
+  const [statusFilter, setStatusFilter] = useState(presetStatus || 'All');
+  const [currentPage, setCurrentPage] = useState(1);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -54,6 +60,33 @@ const MyLeadsScreen = ({ navigation }) => {
     }
 
     setFilteredLeads(filtered);
+    setCurrentPage(1); // reset to first page whenever filters change
+  };
+
+  const sanitizePhone = (phone) => (phone || '').replace(/[^\d+]/g, '');
+
+  const handleCall = (phone) => {
+    const number = sanitizePhone(phone);
+    if (!number) {
+      Alert.alert('No phone number', 'This lead does not have a phone number.');
+      return;
+    }
+    Linking.openURL(`tel:${number}`).catch(() =>
+      Alert.alert('Error', 'Unable to open the phone dialer.')
+    );
+  };
+
+  const handleWhatsApp = (phone) => {
+    const number = sanitizePhone(phone);
+    if (!number) {
+      Alert.alert('No phone number', 'This lead does not have a phone number.');
+      return;
+    }
+    Linking.openURL(`whatsapp://send?phone=${number}`).catch(() =>
+      Linking.openURL(`https://wa.me/${number}`).catch(() =>
+        Alert.alert('Error', 'WhatsApp does not appear to be installed.')
+      )
+    );
   };
 
   const getStatusColor = (status) => {
@@ -102,6 +135,33 @@ const MyLeadsScreen = ({ navigation }) => {
           </Text>
         </View>
       )}
+
+      {item.phone ? (
+        <View style={styles.contactActions}>
+          <TouchableOpacity
+            style={[styles.contactButton, styles.callButton]}
+            onPress={(e) => {
+              e.stopPropagation();
+              handleCall(item.phone);
+            }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="call" size={16} color="#fff" />
+            <Text style={styles.contactButtonText}>Call</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.contactButton, styles.whatsappButton]}
+            onPress={(e) => {
+              e.stopPropagation();
+              handleWhatsApp(item.phone);
+            }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="logo-whatsapp" size={16} color="#fff" />
+            <Text style={styles.contactButtonText}>WhatsApp</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
     </TouchableOpacity>
   );
 
@@ -113,11 +173,64 @@ const MyLeadsScreen = ({ navigation }) => {
     );
   }
 
+  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / PAGE_SIZE));
+  const pageLeads = filteredLeads.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const renderPagination = () => {
+    if (filteredLeads.length <= PAGE_SIZE) return null;
+    return (
+      <View style={styles.pagination}>
+        <TouchableOpacity
+          style={[styles.pageButton, currentPage === 1 && styles.pageButtonDisabled]}
+          onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
+          disabled={currentPage === 1}
+        >
+          <Ionicons name="chevron-back" size={18} color={currentPage === 1 ? '#bbb' : '#007AFF'} />
+          <Text style={[styles.pageButtonText, currentPage === 1 && styles.pageButtonTextDisabled]}>Prev</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.pageIndicator}>Page {currentPage} of {totalPages}</Text>
+
+        <TouchableOpacity
+          style={[styles.pageButton, currentPage === totalPages && styles.pageButtonDisabled]}
+          onPress={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+          disabled={currentPage === totalPages}
+        >
+          <Text style={[styles.pageButtonText, currentPage === totalPages && styles.pageButtonTextDisabled]}>Next</Text>
+          <Ionicons name="chevron-forward" size={18} color={currentPage === totalPages ? '#bbb' : '#007AFF'} />
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>My Leads</Text>
-        <Text style={styles.headerSubtitle}>{filteredLeads.length} leads assigned</Text>
+        <View style={styles.headerLeft}>
+          <Text style={styles.headerTitle}>{filterTitle || 'My Leads'}</Text>
+          <Text style={styles.headerSubtitle}>{filteredLeads.length} leads</Text>
+          {isDrillDown && (
+            <TouchableOpacity onPress={() => navigation.goBack()}>
+              <Text style={styles.backText}>← Back</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        <View style={styles.headerActions}>
+          <TouchableOpacity
+            style={styles.exportButton}
+            onPress={() => exportLeadsToCsv(filteredLeads)}
+          >
+            <Ionicons name="share-outline" size={20} color="#fff" />
+          </TouchableOpacity>
+          {!isDrillDown && (
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={() => navigation.navigate('AddEditLead')}
+            >
+              <Ionicons name="add" size={24} color="#fff" />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       <View style={styles.searchContainer}>
@@ -131,8 +244,14 @@ const MyLeadsScreen = ({ navigation }) => {
           style={styles.filterButton}
           onPress={() => {
             const statuses = ['All', ...Object.values(LEAD_STATUS)];
-            // Simple alert for status selection
-            setStatusFilter(statusFilter === 'All' ? LEAD_STATUS.NEW : 'All');
+            Alert.alert(
+              'Filter by Status',
+              'Select a status',
+              statuses.map(status => ({
+                text: status,
+                onPress: () => setStatusFilter(status)
+              }))
+            );
           }}
         >
           <Ionicons name="filter" size={20} color="#007AFF" />
@@ -149,10 +268,11 @@ const MyLeadsScreen = ({ navigation }) => {
       )}
 
       <FlatList
-        data={filteredLeads}
+        data={pageLeads}
         renderItem={renderLeadItem}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
+        ListFooterComponent={renderPagination}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <Ionicons name="document-text-outline" size={48} color="#ccc" />
@@ -175,11 +295,48 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     padding: 20,
     paddingTop: Platform.OS === 'ios' ? 50 : 20,
     backgroundColor: '#fff',
     borderBottomWidth: 1,
     borderBottomColor: '#e0e0e0',
+  },
+  headerLeft: {
+    flex: 1,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  exportButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#FF9500',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  addButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#007AFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 3,
   },
   headerTitle: {
     fontSize: 24,
@@ -190,6 +347,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666',
     marginTop: 4,
+  },
+  backText: {
+    fontSize: 14,
+    color: '#007AFF',
+    marginTop: 6,
   },
   searchContainer: {
     flexDirection: 'row',
@@ -231,6 +393,38 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 15,
+  },
+  pagination: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 4,
+  },
+  pageButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#E3F2FD',
+  },
+  pageButtonDisabled: {
+    backgroundColor: '#f0f0f0',
+  },
+  pageButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#007AFF',
+    marginHorizontal: 2,
+  },
+  pageButtonTextDisabled: {
+    color: '#bbb',
+  },
+  pageIndicator: {
+    fontSize: 14,
+    color: '#666',
+    fontWeight: '500',
   },
   leadCard: {
     backgroundColor: '#fff',
@@ -298,6 +492,33 @@ const styles = StyleSheet.create({
   followUpText: {
     fontSize: 12,
     color: '#FF9500',
+    marginLeft: 6,
+  },
+  contactActions: {
+    flexDirection: 'row',
+    marginTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#eee',
+    paddingTop: 12,
+  },
+  contactButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginRight: 10,
+  },
+  callButton: {
+    backgroundColor: '#007AFF',
+  },
+  whatsappButton: {
+    backgroundColor: '#25D366',
+  },
+  contactButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#fff',
     marginLeft: 6,
   },
   emptyContainer: {

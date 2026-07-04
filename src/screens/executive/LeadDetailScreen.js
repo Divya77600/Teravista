@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { getLead, updateLead } from '../../services/firestoreService';
 import { LEAD_STATUS } from '../../constants/constants';
@@ -11,11 +12,13 @@ const LeadDetailScreen = ({ route, navigation }) => {
   const [lead, setLead] = useState(leadData || null);
   const [loading, setLoading] = useState(!leadData);
 
-  useEffect(() => {
-    if (!leadData) {
+  // Reload the lead every time the screen regains focus (e.g. after adding a
+  // follow-up) so the follow-up history and status stay up to date.
+  useFocusEffect(
+    React.useCallback(() => {
       loadLead();
-    }
-  }, []);
+    }, [leadId])
+  );
 
   const loadLead = async () => {
     try {
@@ -49,6 +52,51 @@ const LeadDetailScreen = ({ route, navigation }) => {
         }
       ]
     );
+  };
+
+  const sanitizePhone = (phone) => (phone || '').replace(/[^\d+]/g, '');
+
+  const handleCall = () => {
+    const number = sanitizePhone(lead.phone);
+    if (!number) {
+      Alert.alert('No phone number', 'This lead does not have a phone number.');
+      return;
+    }
+    Linking.openURL(`tel:${number}`).catch(() =>
+      Alert.alert('Error', 'Unable to open the phone dialer.')
+    );
+  };
+
+  const handleWhatsApp = () => {
+    const number = sanitizePhone(lead.phone);
+    if (!number) {
+      Alert.alert('No phone number', 'This lead does not have a phone number.');
+      return;
+    }
+    // Try the WhatsApp app first, then fall back to the wa.me web link
+    Linking.openURL(`whatsapp://send?phone=${number}`).catch(() =>
+      Linking.openURL(`https://wa.me/${number}`).catch(() =>
+        Alert.alert('Error', 'WhatsApp does not appear to be installed.')
+      )
+    );
+  };
+
+  // createdAt may be an ISO string (new follow-ups) or a Firestore Timestamp (legacy)
+  const toDateValue = (value) => {
+    if (!value) return null;
+    if (typeof value?.toDate === 'function') return value.toDate();
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? null : d;
+  };
+
+  const getFollowUpTime = (followUp) => {
+    const d = toDateValue(followUp?.createdAt);
+    return d ? d.getTime() : 0;
+  };
+
+  const formatFollowUpDate = (value) => {
+    const d = toDateValue(value);
+    return d ? d.toLocaleDateString() : 'N/A';
   };
 
   const getStatusColor = (status) => {
@@ -90,6 +138,26 @@ const LeadDetailScreen = ({ route, navigation }) => {
           <Ionicons name="call" size={20} color="#007AFF" />
           <Text style={styles.infoText}>{lead.phone}</Text>
         </View>
+        {lead.phone ? (
+          <View style={styles.contactActions}>
+            <TouchableOpacity
+              style={[styles.contactButton, styles.callButton]}
+              onPress={handleCall}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="call" size={18} color="#fff" />
+              <Text style={styles.contactButtonText}>Call</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.contactButton, styles.whatsappButton]}
+              onPress={handleWhatsApp}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="logo-whatsapp" size={18} color="#fff" />
+              <Text style={styles.contactButtonText}>WhatsApp</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
         {lead.address && (
           <View style={styles.infoRow}>
             <Ionicons name="location" size={20} color="#007AFF" />
@@ -153,12 +221,14 @@ const LeadDetailScreen = ({ route, navigation }) => {
         </View>
 
         {lead.followUpHistory && lead.followUpHistory.length > 0 ? (
-          lead.followUpHistory.map((followUp, index) => (
+          [...lead.followUpHistory]
+            .sort((a, b) => getFollowUpTime(b) - getFollowUpTime(a))
+            .map((followUp, index) => (
             <View key={index} style={styles.followUpCard}>
               <View style={styles.followUpHeader}>
                 <Text style={styles.followUpType}>{followUp.type}</Text>
                 <Text style={styles.followUpDate}>
-                  {followUp.createdAt?.toDate?.()?.toLocaleDateString() || 'N/A'}
+                  {formatFollowUpDate(followUp.createdAt)}
                 </Text>
               </View>
               <Text style={styles.followUpNotes}>{followUp.notes}</Text>
@@ -262,6 +332,31 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#333',
     marginLeft: 12,
+  },
+  contactActions: {
+    flexDirection: 'row',
+    marginTop: 4,
+    marginLeft: 32,
+  },
+  contactButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginRight: 10,
+  },
+  callButton: {
+    backgroundColor: '#007AFF',
+  },
+  whatsappButton: {
+    backgroundColor: '#25D366',
+  },
+  contactButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#fff',
+    marginLeft: 6,
   },
   statusOptions: {
     flexDirection: 'row',

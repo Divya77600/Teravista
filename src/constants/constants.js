@@ -2,7 +2,7 @@ export const LEAD_STATUS = {
   NEW: 'New',
   CONTACTED: 'Contacted',
   QUALIFIED: 'Qualified',
-  PROPOSAL: 'Proposal',
+  PROPOSAL: 'Site Visit',
   WON: 'Won',
   LOST: 'Lost'
 };
@@ -14,16 +14,15 @@ export const USER_ROLES = {
 
 export const FOLLOW_UP_TYPES = {
   CALL: 'Call',
-  EMAIL: 'Email',
-  MEETING: 'Meeting',
   SITE_VISIT: 'Site Visit',
   WHATSAPP: 'WhatsApp'
 };
 
 export const VILLA_TYPES = {
-  LUXURY: 'Luxury Villa',
-  PREMIUM: 'Premium Villa',
-  STANDARD: 'Standard Villa'
+  EAST_FACING: 'East Facing',
+  WEST_FACING: 'West Facing',
+  SOUTH_FACING: 'South Facing',
+  NORTH_FACING: 'North Facing'
 };
 
 export const BUDGET_RANGES = [
@@ -38,7 +37,7 @@ export const SOURCES = [
   'Website',
   'Referral',
   'Social Media',
-  'Advertisement',
+  'Channel Partner',
   'Walk-in',
   'Other'
 ];

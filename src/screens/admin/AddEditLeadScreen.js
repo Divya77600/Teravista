@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { createLead, updateLead, getAllUsers } from '../../services/firestoreService';
-import { LEAD_STATUS, VILLA_TYPES, BUDGET_RANGES, SOURCES } from '../../constants/constants';
+import { LEAD_STATUS, VILLA_TYPES, SOURCES, USER_ROLES } from '../../constants/constants';
+import { useAuth } from '../../context/AuthContext';
 
 const AddEditLeadScreen = ({ route, navigation }) => {
   const { leadId, leadData } = route.params || {};
   const isEditing = !!leadId;
+  const { userData } = useAuth();
+  const isExecutive = userData?.role === USER_ROLES.EXECUTIVE;
 
   const [loading, setLoading] = useState(false);
   const [executives, setExecutives] = useState([]);
@@ -21,7 +24,6 @@ const AddEditLeadScreen = ({ route, navigation }) => {
   const [assignedTo, setAssignedTo] = useState('');
   const [notes, setNotes] = useState('');
   const [address, setAddress] = useState('');
-  const [preferredContact, setPreferredContact] = useState('');
 
   useEffect(() => {
     loadExecutives();
@@ -36,7 +38,6 @@ const AddEditLeadScreen = ({ route, navigation }) => {
       setAssignedTo(leadData.assignedTo || '');
       setNotes(leadData.notes || '');
       setAddress(leadData.address || '');
-      setPreferredContact(leadData.preferredContact || '');
     }
   }, [isEditing, leadData]);
 
@@ -57,6 +58,10 @@ const AddEditLeadScreen = ({ route, navigation }) => {
 
     setLoading(true);
     try {
+      // Executives creating a lead automatically own it (assigned to themselves)
+      const finalAssignedTo =
+        !isEditing && isExecutive ? userData?.uid : assignedTo;
+
       const leadData = {
         name,
         email,
@@ -65,10 +70,9 @@ const AddEditLeadScreen = ({ route, navigation }) => {
         budget,
         source,
         status,
-        assignedTo,
+        assignedTo: finalAssignedTo,
         notes,
-        address,
-        preferredContact
+        address
       };
 
       if (isEditing) {
@@ -155,12 +159,15 @@ const AddEditLeadScreen = ({ route, navigation }) => {
           onSelect={setVillaType}
         />
 
-        <PickerField
-          label="Budget Range"
-          value={budget}
-          options={BUDGET_RANGES}
-          onSelect={setBudget}
-        />
+        <View style={styles.inputContainer}>
+          <Text style={styles.label}>Budget Range</Text>
+          <TextInput
+            style={styles.input}
+            value={budget}
+            onChangeText={setBudget}
+            placeholder="Enter budget range"
+          />
+        </View>
 
         <PickerField
           label="Lead Source"
@@ -176,14 +183,14 @@ const AddEditLeadScreen = ({ route, navigation }) => {
           onSelect={setStatus}
         />
 
-        {isEditing && (
+        {isEditing && !isExecutive && (
           <PickerField
             label="Assign to Executive"
-            value={executives.find(e => e.id === assignedTo)?.name || ''}
+            value={executives.find(e => e.uid === assignedTo)?.name || ''}
             options={executives.map(e => e.name)}
             onSelect={(name) => {
               const executive = executives.find(e => e.name === name);
-              setAssignedTo(executive?.id || '');
+              setAssignedTo(executive?.uid || '');
             }}
           />
         )}
@@ -195,16 +202,6 @@ const AddEditLeadScreen = ({ route, navigation }) => {
             value={address}
             onChangeText={setAddress}
             placeholder="Enter address"
-          />
-        </View>
-
-        <View style={styles.inputContainer}>
-          <Text style={styles.label}>Preferred Contact Method</Text>
-          <TextInput
-            style={styles.input}
-            value={preferredContact}
-            onChangeText={setPreferredContact}
-            placeholder="e.g., Phone, Email, WhatsApp"
           />
         </View>
 
