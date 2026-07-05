@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "181373276622",
+    "project_id": "teravistacrm",
+    "storage_bucket": "teravistacrm.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:181373276622:android:8be3ef191fdf0342e81b9f",
+        "android_client_info": {
+          "package_name": "com.divyanshu77600.TerraVistaCRM"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDU7WuiTmE-h457R1xk4uYixizHOOsDDnc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

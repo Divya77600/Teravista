@@ -15,6 +15,7 @@
     },
     "android": {
       "package": "com.divyanshu77600.TerraVistaCRM",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -28,7 +29,13 @@
     "plugins": [
       "@react-native-community/datetimepicker",
       "expo-updates",
-      "./plugins/withGradleMemory.js"
+      "./plugins/withGradleMemory.js",
+      [
+        "expo-notifications",
+        {
+          "color": "#007AFF"
+        }
+      ]
     ],
     "updates": {
       "url": "https://u.expo.dev/774ccd03-c01b-45f5-94ff-eb9d18b1a48a"

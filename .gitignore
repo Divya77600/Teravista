@@ -39,3 +39,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Firebase service-account keys (SECRET — never commit).
+# Note: google-services.json / GoogleService-Info.plist are NOT secret and must
+# be included in the build (referenced by app.json), so they are intentionally
+# left tracked.
+*-firebase-adminsdk-*.json
+firebase-service-account*.json

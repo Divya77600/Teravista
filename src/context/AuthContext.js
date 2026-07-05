@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { auth, db } from '../../firebaseConfig';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, updateDoc, query, collection, getDocs, where, addDoc } from 'firebase/firestore';
+import { registerAndSavePushToken } from '../services/notifications';
 
 const AuthContext = createContext();
 
@@ -66,6 +67,14 @@ export const AuthProvider = ({ children }) => {
             
             setUserRole(data.role);
             setUserData(data);
+
+            // Register this device for push so the executive receives
+            // "lead assigned" notifications. Runs in the background.
+            if (data.role === 'Executive') {
+              registerAndSavePushToken(currentUser.uid).catch((e) =>
+                console.log('Push registration failed:', e?.message)
+              );
+            }
           }
         } catch (error) {
           console.error('Error fetching user data:', error);

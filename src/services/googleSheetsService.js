@@ -3,11 +3,32 @@
 
 import { GOOGLE_SHEETS_CONFIG } from '../config/googleSheetsConfig';
 
-export const syncLeadsFromGoogleSheet = async () => {
+// Convert a normal Google Sheets share/edit URL into a CSV export URL.
+// Leaves already-CSV/export URLs untouched.
+export const toCsvExportUrl = (url) => {
+  if (!url) return null;
+  const trimmed = url.trim();
+
+  if (trimmed.includes('/export') || trimmed.includes('format=csv') || trimmed.includes('output=csv')) {
+    return trimmed;
+  }
+
+  const idMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (!idMatch) return trimmed; // not a recognizable sheet URL; let fetch try as-is
+
+  const sheetId = idMatch[1];
+  const gidMatch = trimmed.match(/[#&?]gid=([0-9]+)/);
+  const gid = gidMatch ? gidMatch[1] : '0';
+
+  return `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;
+};
+
+export const syncLeadsFromGoogleSheet = async (customUrl) => {
   try {
     console.log('Starting Google Sheets sync...');
-    
-    const sheetUrl = GOOGLE_SHEETS_CONFIG.getCurrentUrl();
+
+    // Use a user-provided URL when given, otherwise fall back to the config URL.
+    const sheetUrl = customUrl ? toCsvExportUrl(customUrl) : GOOGLE_SHEETS_CONFIG.getCurrentUrl();
     console.log('Fetching from URL:', sheetUrl);
     
     // Fetch data from Google Sheet (published as CSV)

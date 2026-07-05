@@ -132,6 +132,20 @@ const AdminDashboard = ({ navigation }) => {
           color="#FF3B30"
           onPress={() => navigation.navigate('ExecutiveLeads', { assignmentFilter: 'unassigned', filterTitle: 'Unassigned Leads' })}
         />
+        <StatCard
+          icon="chatbubbles"
+          title="Contacted"
+          value={stats?.contacted || 0}
+          color="#5856D6"
+          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.CONTACTED, filterTitle: 'Contacted Leads' })}
+        />
+        <StatCard
+          icon="location"
+          title="Site Visit"
+          value={stats?.proposal || 0}
+          color="#FF2D55"
+          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.PROPOSAL, filterTitle: 'Site Visit Leads' })}
+        />
       </View>
 
       <View style={styles.quickActions}>

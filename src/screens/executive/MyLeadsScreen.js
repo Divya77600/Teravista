@@ -10,8 +10,8 @@ import { exportLeadsToCsv } from '../../utils/exportLeads';
 const PAGE_SIZE = 10;
 
 const MyLeadsScreen = ({ navigation, route }) => {
-  const { presetStatus, filterTitle } = route.params || {};
-  const isDrillDown = !!presetStatus;
+  const { presetStatus, filterTitle, followUpToday } = route.params || {};
+  const isDrillDown = !!(presetStatus || followUpToday);
   const { userData } = useAuth();
   const [leads, setLeads] = useState([]);
   const [filteredLeads, setFilteredLeads] = useState([]);
@@ -46,6 +46,15 @@ const MyLeadsScreen = ({ navigation, route }) => {
 
   const filterLeads = () => {
     let filtered = leads;
+
+    if (followUpToday) {
+      const today = new Date().toDateString();
+      filtered = filtered.filter((lead) => {
+        if (!lead.nextFollowUp) return false;
+        const d = new Date(lead.nextFollowUp);
+        return !isNaN(d.getTime()) && d.toDateString() === today;
+      });
+    }
 
     if (searchQuery) {
       filtered = filtered.filter(lead =>

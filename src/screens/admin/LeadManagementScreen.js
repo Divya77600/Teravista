@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, StatusBar } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, StatusBar, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { getAllLeads, deleteLead, assignLeadToExecutive, getAllUsers } from '../../services/firestoreService';
@@ -20,6 +20,9 @@ const LeadManagementScreen = ({ navigation, route }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(presetStatus || 'All');
   const [currentPage, setCurrentPage] = useState(1);
+  const [sourceModalVisible, setSourceModalVisible] = useState(false);
+  const [sheetModalVisible, setSheetModalVisible] = useState(false);
+  const [sheetUrl, setSheetUrl] = useState('');
 
   useFocusEffect(
     React.useCallback(() => {
@@ -103,14 +106,42 @@ const LeadManagementScreen = ({ navigation, route }) => {
     );
   };
 
-  const handleSyncFromGoogleSheet = async () => {
+  const openAddLeadOptions = () => {
+    setSourceModalVisible(true);
+  };
+
+  const chooseManual = () => {
+    setSourceModalVisible(false);
+    navigation.navigate('AddEditLead');
+  };
+
+  const chooseGoogleSheet = () => {
+    setSourceModalVisible(false);
+    setSheetUrl('');
+    setSheetModalVisible(true);
+  };
+
+  const submitSheetUrl = () => {
+    const url = sheetUrl.trim();
+    if (!url) {
+      Alert.alert('Enter URL', 'Please paste a Google Sheet URL.');
+      return;
+    }
+    if (!url.includes('docs.google.com/spreadsheets')) {
+      Alert.alert('Invalid URL', 'Please enter a valid Google Sheets URL.');
+      return;
+    }
+    setSheetModalVisible(false);
+    handleSyncFromGoogleSheet(url);
+  };
+
+  const handleSyncFromGoogleSheet = async (customUrl) => {
     try {
       setSyncing(true);
-      Alert.alert('Sync Started', 'Fetching leads from Google Sheet...');
-      
-      // Fetch leads from Google Sheet
-      const sheetLeads = await syncLeadsFromGoogleSheet();
-      
+
+      // Fetch leads from Google Sheet (custom URL when provided, else config default)
+      const sheetLeads = await syncLeadsFromGoogleSheet(customUrl);
+
       if (sheetLeads.length === 0) {
         Alert.alert('No Leads', 'No leads found in Google Sheet');
         return;
@@ -321,7 +352,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
           {!isDrillDown && (
             <TouchableOpacity
               style={styles.addButton}
-              onPress={() => navigation.navigate('AddEditLead')}
+              onPress={openAddLeadOptions}
             >
               <Ionicons name="add" size={24} color="#fff" />
             </TouchableOpacity>
@@ -334,7 +365,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.syncButton}
-            onPress={handleSyncFromGoogleSheet}
+            onPress={() => handleSyncFromGoogleSheet()}
             disabled={syncing}
           >
             {syncing ? (
@@ -393,6 +424,89 @@ const LeadManagementScreen = ({ navigation, route }) => {
           </View>
         }
       />
+
+      {/* Add-lead source chooser */}
+      <Modal
+        visible={sourceModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSourceModalVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setSourceModalVisible(false)}
+        >
+          <TouchableOpacity style={styles.modalContent} activeOpacity={1} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Add New Lead</Text>
+            <Text style={styles.modalSubtitle}>How would you like to add leads?</Text>
+
+            <TouchableOpacity style={styles.optionButton} onPress={chooseManual}>
+              <Ionicons name="create-outline" size={22} color="#007AFF" />
+              <View style={styles.optionTextWrap}>
+                <Text style={styles.optionTitle}>Manual</Text>
+                <Text style={styles.optionDesc}>Enter lead details yourself</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#bbb" />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.optionButton} onPress={chooseGoogleSheet}>
+              <Ionicons name="grid-outline" size={22} color="#34C759" />
+              <View style={styles.optionTextWrap}>
+                <Text style={styles.optionTitle}>Google Sheet</Text>
+                <Text style={styles.optionDesc}>Import leads from a sheet URL</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#bbb" />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalCancelButton}
+              onPress={() => setSourceModalVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Google Sheet URL input */}
+      <Modal
+        visible={sheetModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSheetModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Import from Google Sheet</Text>
+            <Text style={styles.modalSubtitle}>
+              Paste the Google Sheet link. Make sure the sheet is shared as "Anyone with the link".
+            </Text>
+
+            <TextInput
+              style={styles.sheetInput}
+              placeholder="https://docs.google.com/spreadsheets/d/..."
+              value={sheetUrl}
+              onChangeText={setSheetUrl}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              multiline
+            />
+
+            <TouchableOpacity style={styles.modalPrimaryButton} onPress={submitSheetUrl}>
+              <Text style={styles.modalPrimaryText}>Sync Leads</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalCancelButton}
+              onPress={() => setSheetModalVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -630,6 +744,88 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#999',
     marginTop: 10,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalContent: {
+    width: '100%',
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 4,
+  },
+  modalSubtitle: {
+    fontSize: 13,
+    color: '#666',
+    marginBottom: 16,
+  },
+  optionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#eee',
+    backgroundColor: '#fafafa',
+    marginBottom: 12,
+  },
+  optionTextWrap: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  optionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+  },
+  optionDesc: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 2,
+  },
+  sheetInput: {
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    backgroundColor: '#f9f9f9',
+    minHeight: 70,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+  },
+  modalPrimaryButton: {
+    backgroundColor: '#007AFF',
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  modalPrimaryText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  modalCancelButton: {
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  modalCancelText: {
+    fontSize: 16,
+    color: '#666',
+    fontWeight: '500',
   },
 });
 

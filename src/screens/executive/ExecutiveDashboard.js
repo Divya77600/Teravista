@@ -91,6 +91,14 @@ const ExecutiveDashboard = ({ navigation }) => {
     </TouchableOpacity>
   );
 
+  const isToday = (value) => {
+    if (!value) return false;
+    const d = new Date(value);
+    if (isNaN(d.getTime())) return false;
+    return d.toDateString() === new Date().toDateString();
+  };
+  const todaysFollowUpCount = leads.filter((l) => isToday(l.nextFollowUp)).length;
+
   const recentLeads = leads.slice(0, 5);
 
   return (
@@ -102,9 +110,22 @@ const ExecutiveDashboard = ({ navigation }) => {
           <Text style={styles.userName}>{userData?.name || 'Executive'}</Text>
           <Text style={styles.roleText}>Role: {userData?.role || 'Unknown'}</Text>
         </View>
-        <TouchableOpacity style={styles.headerIcon} onPress={handleLogout}>
-          <Ionicons name="person-circle" size={40} color="#007AFF" />
-        </TouchableOpacity>
+        <View style={styles.headerIcons}>
+          <TouchableOpacity
+            style={styles.bellIcon}
+            onPress={() => navigation.navigate('My Leads')}
+          >
+            <Ionicons name="notifications-outline" size={26} color="#007AFF" />
+            {todaysFollowUpCount > 0 && (
+              <View style={styles.bellBadge}>
+                <Text style={styles.bellBadgeText}>{todaysFollowUpCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.headerIcon} onPress={handleLogout}>
+            <Ionicons name="person-circle" size={40} color="#007AFF" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.statsGrid}>
@@ -136,7 +157,40 @@ const ExecutiveDashboard = ({ navigation }) => {
           color="#FF3B30"
           onPress={() => navigation.navigate('FilteredLeads', { presetStatus: LEAD_STATUS.LOST, filterTitle: 'Lost Leads' })}
         />
+        <StatCard
+          icon="chatbubbles"
+          title="Contacted"
+          value={stats.contacted}
+          color="#5856D6"
+          onPress={() => navigation.navigate('FilteredLeads', { presetStatus: LEAD_STATUS.CONTACTED, filterTitle: 'Contacted Leads' })}
+        />
+        <StatCard
+          icon="location"
+          title="Site Visit"
+          value={stats.proposal}
+          color="#FF2D55"
+          onPress={() => navigation.navigate('FilteredLeads', { presetStatus: LEAD_STATUS.PROPOSAL, filterTitle: 'Site Visit Leads' })}
+        />
       </View>
+
+      <TouchableOpacity
+        style={styles.followUpBanner}
+        activeOpacity={0.8}
+        onPress={() =>
+          navigation.navigate('FilteredLeads', { followUpToday: true, filterTitle: "Today's Follow-ups" })
+        }
+      >
+        <View style={styles.followUpIcon}>
+          <Ionicons name="calendar" size={24} color="#fff" />
+        </View>
+        <View style={styles.followUpInfo}>
+          <Text style={styles.followUpCount}>{todaysFollowUpCount}</Text>
+          <Text style={styles.followUpLabel}>
+            {todaysFollowUpCount === 1 ? "Follow-up due today" : "Follow-ups due today"}
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color="#fff" />
+      </TouchableOpacity>
 
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
@@ -227,6 +281,36 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontWeight: '600',
   },
+  headerIcons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  bellIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#E3F2FD',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  bellBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#FF3B30',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 3,
+  },
+  bellBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
   headerIcon: {
     width: 50,
     height: 50,
@@ -274,6 +358,42 @@ const styles = StyleSheet.create({
   statTitle: {
     fontSize: 12,
     color: '#666',
+    marginTop: 2,
+  },
+  followUpBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FF9500',
+    marginHorizontal: 15,
+    marginTop: 5,
+    padding: 16,
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  followUpIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 14,
+  },
+  followUpInfo: {
+    flex: 1,
+  },
+  followUpCount: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#fff',
+  },
+  followUpLabel: {
+    fontSize: 13,
+    color: '#fff',
     marginTop: 2,
   },
   section: {

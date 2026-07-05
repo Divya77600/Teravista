@@ -9,12 +9,14 @@ import {
   doc, 
   query, 
   where, 
-  orderBy, 
+  orderBy,
   onSnapshot,
   serverTimestamp,
-  arrayUnion
+  arrayUnion,
+  setDoc
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { sendLeadAssignedPush } from './pushSender';
 
 // Convert a createdAt value to milliseconds. Handles Firestore Timestamp
 // objects (serverTimestamp), plain {seconds} objects, ISO strings and Dates.
@@ -26,21 +28,48 @@ const toMillis = (value) => {
   return isNaN(t) ? 0 : t;
 };
 
+// Pick the next executive uid in round-robin order. Uses a persistent counter
+// so new leads are distributed evenly across all executives.
+const getNextRoundRobinExecutiveUid = async () => {
+  const snap = await getDocs(query(collection(db, 'users'), where('role', '==', 'Executive')));
+  const uids = snap.docs
+    .map(d => d.data().uid)
+    .filter(Boolean)
+    .sort(); // stable order across calls
+  if (uids.length === 0) return '';
+
+  const counterRef = doc(db, 'meta', 'leadAssignment');
+  const counterSnap = await getDoc(counterRef);
+  const index = counterSnap.exists() ? (counterSnap.data().index || 0) : 0;
+
+  const chosen = uids[index % uids.length];
+  await setDoc(counterRef, { index: index + 1 }, { merge: true });
+  return chosen;
+};
+
 // Lead Services
 export const createLead = async (leadData) => {
   try {
+    // Auto-assign new leads to executives in round-robin when no owner is set
+    // (e.g. admin manual add without picking one, or Google Sheet imports).
+    let assignedTo = leadData.assignedTo;
+    if (!assignedTo) {
+      assignedTo = await getNextRoundRobinExecutiveUid();
+    }
+
     const leadWithTimestamp = {
       ...leadData,
+      assignedTo,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       status: 'New',
       followUpHistory: []
     };
     const docRef = await addDoc(collection(db, 'leads'), leadWithTimestamp);
-    
-    // Update executive's totalLeadsAssigned count if lead is assigned during creation
-    if (leadData.assignedTo) {
-      const q = query(collection(db, 'users'), where('uid', '==', leadData.assignedTo));
+
+    // Update the assigned executive's totalLeadsAssigned count
+    if (assignedTo) {
+      const q = query(collection(db, 'users'), where('uid', '==', assignedTo));
       const snapshot = await getDocs(q);
       if (!snapshot.empty) {
         const userDoc = snapshot.docs[0];
@@ -49,8 +78,11 @@ export const createLead = async (leadData) => {
           totalLeadsAssigned: currentCount + 1
         });
       }
+
+      // Notify the assigned executive (fire-and-forget)
+      sendLeadAssignedPush(assignedTo, leadData);
     }
-    
+
     return docRef.id;
   } catch (error) {
     console.error('Error creating lead:', error);
@@ -121,6 +153,11 @@ export const updateLead = async (leadId, leadData) => {
       updatedAt: serverTimestamp()
     });
 
+    // Notify if the lead was reassigned to a different executive
+    if (leadData.assignedTo && leadData.assignedTo !== currentLead?.assignedTo) {
+      sendLeadAssignedPush(leadData.assignedTo, { ...currentLead, ...leadData });
+    }
+
     // Update executive's leadsClosed count if status changed to Won or Lost
     if (currentLead && currentLead.assignedTo) {
       const oldStatus = currentLead.status;
@@ -178,6 +215,10 @@ export const assignLeadToExecutive = async (leadId, executiveId) => {
     } else {
       console.warn('Executive not found with UID:', executiveId);
     }
+
+    // Notify the newly assigned executive (fire-and-forget)
+    const leadSnap = await getDoc(leadRef);
+    sendLeadAssignedPush(executiveId, leadSnap.exists() ? leadSnap.data() : null);
   } catch (error) {
     console.error('Error assigning lead:', error);
     throw error;
