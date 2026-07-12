@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native';
-import { createLead, updateLead, getAllUsers } from '../../services/firestoreService';
+import { createLead, updateLead, getAllUsers, leadExistsByPhone } from '../../services/firestoreService';
 import { LEAD_STATUS, VILLA_TYPES, SOURCES, USER_ROLES } from '../../constants/constants';
 import { useAuth } from '../../context/AuthContext';
+import { useDialog } from '../../context/DialogContext';
 
 const AddEditLeadScreen = ({ route, navigation }) => {
   const { leadId, leadData } = route.params || {};
   const isEditing = !!leadId;
   const { userData } = useAuth();
+  const { select, alert } = useDialog();
   const isExecutive = userData?.role === USER_ROLES.EXECUTIVE;
 
   const [loading, setLoading] = useState(false);
@@ -79,6 +81,15 @@ const AddEditLeadScreen = ({ route, navigation }) => {
         await updateLead(leadId, leadData);
         Alert.alert('Success', 'Lead updated successfully');
       } else {
+        // Block duplicates: this phone already exists anywhere (leads, sheet
+        // imports, or any CP's submission). Only checked when creating.
+        if (await leadExistsByPhone(phone)) {
+          await alert({
+            title: 'Already Registered',
+            message: 'This Lead is already registered with Terra Vista.',
+          });
+          return;
+        }
         await createLead(leadData);
         Alert.alert('Success', 'Lead created successfully');
       }
@@ -90,15 +101,9 @@ const AddEditLeadScreen = ({ route, navigation }) => {
     }
   };
 
-  const showPicker = (title, options, currentValue, onSelect) => {
-    Alert.alert(
-      title,
-      'Select an option',
-      options.map(option => ({
-        text: option,
-        onPress: () => onSelect(option)
-      }))
-    );
+  const showPicker = async (title, options, currentValue, onSelect) => {
+    const choice = await select({ title, options, value: currentValue });
+    if (choice != null) onSelect(choice);
   };
 
   const PickerField = ({ label, value, options, onSelect }) => (

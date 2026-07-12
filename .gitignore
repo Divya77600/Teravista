@@ -46,3 +46,8 @@ yarn-error.*
 # left tracked.
 *-firebase-adminsdk-*.json
 firebase-service-account*.json
+
+# Firebase Admin scripts
+scripts/serviceAccount.json
+scripts/node_modules/
+scripts/package*.json

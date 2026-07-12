@@ -1,7 +1,8 @@
 import { initializeApp } from 'firebase/app';
-import { initializeAuth, getReactNativePersistence } from 'firebase/auth';
+import { initializeAuth, getReactNativePersistence, getAuth, browserLocalPersistence } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 // import { getStorage } from 'firebase/storage'; // Storage skipped for now
 
 // Firebase configuration
@@ -16,9 +17,19 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-const auth = initializeAuth(app, {
-  persistence: getReactNativePersistence(AsyncStorage)
-});
+
+// Use platform-specific auth initialization
+let auth;
+if (Platform.OS === 'web') {
+  // For web, use default auth without persistence to avoid logout issues
+  auth = getAuth(app);
+} else {
+  // For mobile, use React Native persistence with AsyncStorage
+  auth = initializeAuth(app, {
+    persistence: getReactNativePersistence(AsyncStorage)
+  });
+}
+
 const db = getFirestore(app);
 // const storage = getStorage(app); // Storage skipped for now
 

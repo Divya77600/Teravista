@@ -3,12 +3,14 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIn
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
-import { getLead, updateLead } from '../../services/firestoreService';
+import { useDialog } from '../../context/DialogContext';
+import { getLead, updateLead, getCPLead, updateCPLead } from '../../services/firestoreService';
 import { LEAD_STATUS } from '../../constants/constants';
 
 const LeadDetailScreen = ({ route, navigation }) => {
   const { leadId, leadData } = route.params;
   const { userData } = useAuth();
+  const { confirm } = useDialog();
   const [lead, setLead] = useState(leadData || null);
   const [loading, setLoading] = useState(!leadData);
 
@@ -22,8 +24,29 @@ const LeadDetailScreen = ({ route, navigation }) => {
 
   const loadLead = async () => {
     try {
-      const leadData = await getLead(leadId);
-      setLead(leadData);
+      // Try to load as regular lead first
+      const regularLead = await getLead(leadId);
+      if (regularLead) {
+        setLead({ ...regularLead, source: 'direct' });
+        setLoading(false);
+        return;
+      }
+      
+      // If not found, try as CP lead
+      const cpLead = await getCPLead(leadId);
+      if (cpLead) {
+        // Map CP lead fields to match regular lead structure
+        setLead({
+          ...cpLead,
+          source: 'channelPartner',
+          name: cpLead.leadName,
+          email: cpLead.leadEmail,
+          phone: cpLead.leadPhone,
+          villaType: cpLead.projectInterest,
+          budget: cpLead.budget,
+          source: cpLead.leadSource
+        });
+      }
     } catch (error) {
       console.error('Error loading lead:', error);
       Alert.alert('Error', 'Failed to load lead details');
@@ -32,26 +55,25 @@ const LeadDetailScreen = ({ route, navigation }) => {
     }
   };
 
-  const handleStatusChange = (newStatus) => {
-    Alert.alert(
-      'Update Status',
-      `Change status to ${newStatus}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Update',
-          onPress: async () => {
-            try {
-              await updateLead(leadId, { status: newStatus });
-              setLead({ ...lead, status: newStatus });
-              Alert.alert('Success', 'Status updated successfully');
-            } catch (error) {
-              Alert.alert('Error', 'Failed to update status');
-            }
-          }
-        }
-      ]
-    );
+  const handleStatusChange = async (newStatus) => {
+    const ok = await confirm({
+      title: 'Update Status',
+      message: `Change status to ${newStatus}?`,
+      confirmText: 'Update',
+    });
+    if (!ok) return;
+    try {
+      // Use appropriate update function based on lead source
+      if (lead.source === 'channelPartner') {
+        await updateCPLead(leadId, { status: newStatus });
+      } else {
+        await updateLead(leadId, { status: newStatus });
+      }
+      setLead({ ...lead, status: newStatus });
+      Alert.alert('Success', 'Status updated successfully');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to update status');
+    }
   };
 
   const sanitizePhone = (phone) => (phone || '').replace(/[^\d+]/g, '');
@@ -122,10 +144,21 @@ const LeadDetailScreen = ({ route, navigation }) => {
   return (
     <ScrollView style={styles.container}>
       <View style={styles.header}>
-        <View style={[styles.statusBadge, { backgroundColor: getStatusColor(lead.status) }]}>
-          <Text style={styles.statusText}>{lead.status}</Text>
+        <View style={styles.headerTop}>
+          <View style={[styles.statusBadge, { backgroundColor: getStatusColor(lead.status) }]}>
+            <Text style={styles.statusText}>{lead.status}</Text>
+          </View>
+          {lead.source === 'channelPartner' && (
+            <View style={styles.cpBadge}>
+              <Ionicons name="people" size={14} color="#34C759" />
+              <Text style={styles.cpBadgeText}>Channel Partner</Text>
+            </View>
+          )}
         </View>
         <Text style={styles.headerTitle}>{lead.name}</Text>
+        {lead.source === 'channelPartner' && lead.channelPartnerName && (
+          <Text style={styles.cpName}>From: {lead.channelPartnerName}</Text>
+        )}
       </View>
 
       <View style={styles.section}>
@@ -284,11 +317,30 @@ const styles = StyleSheet.create({
     borderBottomColor: '#e0e0e0',
     alignItems: 'center',
   },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
   statusBadge: {
     paddingHorizontal: 16,
     paddingVertical: 6,
     borderRadius: 16,
-    marginBottom: 12,
+    marginRight: 8,
+  },
+  cpBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F8EE',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  cpBadgeText: {
+    fontSize: 12,
+    color: '#34C759',
+    marginLeft: 4,
+    fontWeight: '600',
   },
   statusText: {
     fontSize: 14,
@@ -299,6 +351,11 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: 'bold',
     color: '#333',
+  },
+  cpName: {
+    fontSize: 14,
+    color: '#666',
+    marginTop: 4,
   },
   section: {
     backgroundColor: '#fff',

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, Image, Platform, StatusBar } from 'react-native';
-import { signInWithEmailAndPassword } from 'firebase/auth';
+import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { auth } from '../../../firebaseConfig';
 import { useAuth } from '../../context/AuthContext';
+import { isChannelPartnerAccount } from '../../services/firestoreService';
 
 const LoginScreen = ({ navigation }) => {
   const [email, setEmail] = useState('');
@@ -18,8 +19,18 @@ const LoginScreen = ({ navigation }) => {
 
     setLoading(true);
     try {
-      await signInWithEmailAndPassword(auth, email, password);
-      // Role and user data will be set by AuthContext
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      // The internal login is for Admin/Executive only. If this is a Channel
+      // Partner account, sign back out and send them to the CP portal.
+      if (await isChannelPartnerAccount(cred.user.uid)) {
+        await signOut(auth);
+        Alert.alert(
+          'Channel Partner Account',
+          'This is a Channel Partner account. Please log in through the Channel Partner portal, not the Internal team login.'
+        );
+        return;
+      }
+      // Otherwise role and user data will be set by AuthContext.
     } catch (error) {
       Alert.alert('Login Error', error.message);
     } finally {
@@ -70,12 +81,15 @@ const LoginScreen = ({ navigation }) => {
             )}
           </TouchableOpacity>
 
-          <TouchableOpacity 
+          {/* Register option disabled for now — Admin/Executive accounts are
+              created by an admin, not via self-registration.
+          <TouchableOpacity
             style={styles.linkButton}
             onPress={() => navigation.navigate('Register')}
           >
             <Text style={styles.linkText}>Don't have an account? Register</Text>
           </TouchableOpacity>
+          */}
         </View>
       </View>
     </View>

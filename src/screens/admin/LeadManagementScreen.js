@@ -2,16 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, StatusBar, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { getAllLeads, deleteLead, assignLeadToExecutive, getAllUsers } from '../../services/firestoreService';
+import { getAllLeads, deleteLead, assignLeadToExecutive, getAllUsers, subscribeToAllLeads } from '../../services/firestoreService';
 import { syncLeadsFromGoogleSheet, syncLeadsToFirestore } from '../../services/googleSheetsService';
 import { LEAD_STATUS } from '../../constants/constants';
 import { exportLeadsToCsv } from '../../utils/exportLeads';
+import { useDialog } from '../../context/DialogContext';
 
 const PAGE_SIZE = 10;
 
 const LeadManagementScreen = ({ navigation, route }) => {
   const { executiveId, executiveName, presetStatus, assignmentFilter, filterTitle } = route.params || {};
   const isDrillDown = !!(executiveId || presetStatus || assignmentFilter);
+  const { confirm, select, alert } = useDialog();
   const [leads, setLeads] = useState([]);
   const [filteredLeads, setFilteredLeads] = useState([]);
   const [executives, setExecutives] = useState([]);
@@ -24,25 +26,44 @@ const LeadManagementScreen = ({ navigation, route }) => {
   const [sheetModalVisible, setSheetModalVisible] = useState(false);
   const [sheetUrl, setSheetUrl] = useState('');
 
+  // Live subscription to all leads. New leads (including Google Sheet imports)
+  // appear instantly, without needing to re-open the screen or pull to refresh.
+  useEffect(() => {
+    setLoading(true);
+    const applyScope = (leadsData) => {
+      let filteredData = executiveId
+        ? leadsData.filter(lead => lead.assignedTo === executiveId)
+        : leadsData;
+      if (assignmentFilter === 'assigned') {
+        filteredData = filteredData.filter(lead => !!lead.assignedTo);
+      } else if (assignmentFilter === 'unassigned') {
+        filteredData = filteredData.filter(lead => !lead.assignedTo);
+      }
+      setLeads(filteredData);
+      setLoading(false);
+    };
+    const unsubscribe = subscribeToAllLeads(applyScope);
+    return unsubscribe;
+  }, [executiveId, assignmentFilter]);
+
   useFocusEffect(
     React.useCallback(() => {
-      loadLeads();
       loadExecutives();
-    }, [executiveId, assignmentFilter])
+    }, [])
   );
 
   useEffect(() => {
     filterLeads();
   }, [leads, searchQuery, statusFilter]);
 
+  // One-off refresh (kept for callers after mutations; the live listener above
+  // already keeps the list current, so this is a best-effort no-op fallback).
   const loadLeads = async () => {
     try {
       const leadsData = await getAllLeads();
-      // Filter leads by executiveId if provided
       let filteredData = executiveId
         ? leadsData.filter(lead => lead.assignedTo === executiveId)
         : leadsData;
-      // Filter by assignment state when coming from the Assigned/Unassigned cards
       if (assignmentFilter === 'assigned') {
         filteredData = filteredData.filter(lead => !!lead.assignedTo);
       } else if (assignmentFilter === 'unassigned') {
@@ -84,26 +105,20 @@ const LeadManagementScreen = ({ navigation, route }) => {
     setCurrentPage(1); // reset to first page whenever filters change
   };
 
-  const handleDeleteLead = (leadId) => {
-    Alert.alert(
-      'Delete Lead',
-      'Are you sure you want to delete this lead?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteLead(leadId);
-              Alert.alert('Success', 'Lead deleted successfully');
-            } catch (error) {
-              Alert.alert('Error', 'Failed to delete lead');
-            }
-          }
-        }
-      ]
-    );
+  const handleDeleteLead = async (leadId) => {
+    const ok = await confirm({
+      title: 'Delete Lead',
+      message: 'Are you sure you want to delete this lead?',
+      confirmText: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteLead(leadId);
+      Alert.alert('Success', 'Lead deleted successfully');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to delete lead');
+    }
   };
 
   const openAddLeadOptions = () => {
@@ -135,42 +150,35 @@ const LeadManagementScreen = ({ navigation, route }) => {
     handleSyncFromGoogleSheet(url);
   };
 
+  // Manual, on-demand import from a PUBLIC Google Sheet URL. (The private sheet
+  // is imported automatically server-side by the Apps Script; this is only for
+  // ad-hoc public sheets shared "Anyone with the link".)
   const handleSyncFromGoogleSheet = async (customUrl) => {
     try {
       setSyncing(true);
 
-      // Fetch leads from Google Sheet (custom URL when provided, else config default)
       const sheetLeads = await syncLeadsFromGoogleSheet(customUrl);
 
       if (sheetLeads.length === 0) {
         Alert.alert('No Leads', 'No leads found in Google Sheet');
         return;
       }
-      
+
       // Get existing leads for duplicate checking
       const existingLeads = await getAllLeads();
-      
+
       // Sync leads to Firestore with duplicate checking
       const result = await syncLeadsToFirestore(sheetLeads, existingLeads);
-      
-      // Show results and refresh data
-      Alert.alert(
-        'Sync Complete',
-        `Synced: ${result.synced.length} leads\nSkipped (duplicates): ${result.skipped.length} leads`,
-        [
-          {
-            text: 'OK',
-            onPress: () => {
-              loadLeads(); // Refresh leads in current screen
-              // Navigate back to dashboard to refresh stats
-              if (!executiveId) {
-                navigation.navigate('Dashboard');
-              }
-            }
-          }
-        ]
-      );
-      
+
+      await alert({
+        title: 'Sync Complete',
+        message: `Synced: ${result.synced.length} leads\nSkipped (duplicates): ${result.skipped.length} leads`,
+      });
+      // The live listener refreshes the list automatically; go back to the
+      // dashboard so its stats update too.
+      if (!executiveId) {
+        navigation.navigate('Dashboard');
+      }
     } catch (error) {
       console.error('Error syncing from Google Sheet:', error);
       Alert.alert('Sync Error', error.message || 'Failed to sync leads from Google Sheet');
@@ -179,34 +187,27 @@ const LeadManagementScreen = ({ navigation, route }) => {
     }
   };
 
-  const handleAssignLead = (leadId) => {
+  const handleAssignLead = async (leadId) => {
     if (executives.length === 0) {
       Alert.alert('No Executives', 'No executives available to assign');
       return;
     }
 
-    const executiveOptions = executives.map(exec => ({
-      text: exec.name,
-      onPress: async () => {
-        try {
-          // Use the executive's UID instead of document ID for assignment
-          await assignLeadToExecutive(leadId, exec.uid);
-          Alert.alert('Success', `Lead assigned to ${exec.name}`);
-        } catch (error) {
-          console.error('Error assigning lead:', error);
-          Alert.alert('Error', 'Failed to assign lead');
-        }
-      }
-    }));
+    const uid = await select({
+      title: 'Assign Lead',
+      options: executives.map(exec => ({ label: exec.name, value: exec.uid })),
+    });
+    if (uid == null) return;
 
-    Alert.alert(
-      'Assign Lead',
-      'Select an executive to assign this lead',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        ...executiveOptions
-      ]
-    );
+    const exec = executives.find(e => e.uid === uid);
+    try {
+      // Use the executive's UID instead of document ID for assignment
+      await assignLeadToExecutive(leadId, uid);
+      Alert.alert('Success', `Lead assigned to ${exec?.name || 'executive'}`);
+    } catch (error) {
+      console.error('Error assigning lead:', error);
+      Alert.alert('Error', 'Failed to assign lead');
+    }
   };
 
   const getStatusColor = (status) => {
@@ -363,17 +364,6 @@ const LeadManagementScreen = ({ navigation, route }) => {
           >
             <Ionicons name="share-outline" size={20} color="#fff" />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.syncButton}
-            onPress={() => handleSyncFromGoogleSheet()}
-            disabled={syncing}
-          >
-            {syncing ? (
-              <ActivityIndicator size={20} color="#fff" />
-            ) : (
-              <Ionicons name="refresh" size={20} color="#fff" />
-            )}
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -386,16 +376,14 @@ const LeadManagementScreen = ({ navigation, route }) => {
         />
         <TouchableOpacity
           style={styles.filterButton}
-          onPress={() => {
+          onPress={async () => {
             const statuses = ['All', ...Object.values(LEAD_STATUS)];
-            Alert.alert(
-              'Filter by Status',
-              'Select a status',
-              statuses.map(status => ({
-                text: status,
-                onPress: () => setStatusFilter(status)
-              }))
-            );
+            const status = await select({
+              title: 'Filter by Status',
+              options: statuses,
+              value: statusFilter,
+            });
+            if (status != null) setStatusFilter(status);
           }}
         >
           <Ionicons name="filter" size={20} color="#007AFF" />
@@ -454,7 +442,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
               <Ionicons name="grid-outline" size={22} color="#34C759" />
               <View style={styles.optionTextWrap}>
                 <Text style={styles.optionTitle}>Google Sheet</Text>
-                <Text style={styles.optionDesc}>Import leads from a sheet URL</Text>
+                <Text style={styles.optionDesc}>Import from a public sheet URL</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color="#bbb" />
             </TouchableOpacity>
@@ -480,7 +468,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Import from Google Sheet</Text>
             <Text style={styles.modalSubtitle}>
-              Paste the Google Sheet link. Make sure the sheet is shared as "Anyone with the link".
+              Paste the Google Sheet link. The sheet must be shared as "Anyone with the link".
             </Text>
 
             <TextInput
@@ -494,8 +482,16 @@ const LeadManagementScreen = ({ navigation, route }) => {
               multiline
             />
 
-            <TouchableOpacity style={styles.modalPrimaryButton} onPress={submitSheetUrl}>
-              <Text style={styles.modalPrimaryText}>Sync Leads</Text>
+            <TouchableOpacity
+              style={styles.modalPrimaryButton}
+              onPress={submitSheetUrl}
+              disabled={syncing}
+            >
+              {syncing ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.modalPrimaryText}>Sync Leads</Text>
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity

@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Updates from 'expo-updates';
 import * as Notifications from 'expo-notifications';
 import { AuthProvider } from './src/context/AuthContext';
+import { DialogProvider } from './src/context/DialogContext';
 import AppNavigator from './src/navigation/AppNavigator';
 import { handleNotificationNavigation } from './src/navigation/navigationRef';
 
@@ -38,8 +39,10 @@ export default function App() {
 
   return (
     <AuthProvider>
-      <AppNavigator />
-      <StatusBar style="auto" />
+      <DialogProvider>
+        <AppNavigator />
+        <StatusBar style="auto" />
+      </DialogProvider>
     </AuthProvider>
   );
 }

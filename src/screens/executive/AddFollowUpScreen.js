@@ -4,9 +4,11 @@ import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { addFollowUp } from '../../services/firestoreService';
 import { FOLLOW_UP_TYPES } from '../../constants/constants';
+import { useDialog } from '../../context/DialogContext';
 
 const AddFollowUpScreen = ({ route, navigation }) => {
   const { leadId, leadData } = route.params;
+  const { select } = useDialog();
   const [loading, setLoading] = useState(false);
   const [isDatePickerVisible, setDatePickerVisible] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
@@ -34,15 +36,13 @@ const AddFollowUpScreen = ({ route, navigation }) => {
     }
   };
 
-  const showTypePicker = () => {
-    Alert.alert(
-      'Select Follow-up Type',
-      'Choose the type of follow-up',
-      Object.values(FOLLOW_UP_TYPES).map(type => ({
-        text: type,
-        onPress: () => setFormData({ ...formData, type })
-      }))
-    );
+  const showTypePicker = async () => {
+    const type = await select({
+      title: 'Select Follow-up Type',
+      options: Object.values(FOLLOW_UP_TYPES),
+      value: formData.type,
+    });
+    if (type != null) setFormData({ ...formData, type });
   };
 
   const showDatePicker = () => {
@@ -67,6 +67,28 @@ const AddFollowUpScreen = ({ route, navigation }) => {
   const confirmIosDate = () => {
     setFormData((prev) => ({ ...prev, nextFollowUpDate: selectedDate.toISOString() }));
     setDatePickerVisible(false);
+  };
+
+  const isWeb = Platform.OS === 'web';
+
+  // On web, @react-native-community/datetimepicker isn't supported, so we use the
+  // browser's native <input type="date">. Value/min are 'YYYY-MM-DD' strings.
+  // IMPORTANT: format from LOCAL date parts, not toISOString() (UTC), otherwise
+  // timezones ahead of UTC (e.g. IST) show the previous day.
+  const formatLocalDate = (d) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+  const toDateInputValue = (iso) => (iso ? formatLocalDate(new Date(iso)) : '');
+  const todayInputValue = formatLocalDate(new Date());
+  const onWebDateChange = (e) => {
+    const val = e.target.value;
+    setFormData((prev) => ({
+      ...prev,
+      nextFollowUpDate: val ? new Date(val + 'T00:00:00').toISOString() : '',
+    }));
   };
 
   return (
@@ -95,17 +117,38 @@ const AddFollowUpScreen = ({ route, navigation }) => {
           />
         </View>
 
-        <TouchableOpacity style={styles.pickerContainer} onPress={showDatePicker}>
-          <Text style={styles.label}>Next Follow-up Date</Text>
-          <View style={styles.pickerValue}>
-            <Text style={styles.pickerText}>
-              {formData.nextFollowUpDate 
-                ? new Date(formData.nextFollowUpDate).toLocaleDateString() 
-                : 'Select date...'}
-            </Text>
-            <Ionicons name="calendar" size={20} color="#666" />
+        {isWeb ? (
+          <View style={styles.inputContainer}>
+            <Text style={styles.label}>Next Follow-up Date</Text>
+            <input
+              type="date"
+              value={toDateInputValue(formData.nextFollowUpDate)}
+              min={todayInputValue}
+              onChange={onWebDateChange}
+              style={{
+                padding: 12,
+                fontSize: 16,
+                borderRadius: 8,
+                border: '1px solid #ddd',
+                backgroundColor: '#fff',
+                width: '100%',
+                boxSizing: 'border-box',
+              }}
+            />
           </View>
-        </TouchableOpacity>
+        ) : (
+          <TouchableOpacity style={styles.pickerContainer} onPress={showDatePicker}>
+            <Text style={styles.label}>Next Follow-up Date</Text>
+            <View style={styles.pickerValue}>
+              <Text style={styles.pickerText}>
+                {formData.nextFollowUpDate
+                  ? new Date(formData.nextFollowUpDate).toLocaleDateString()
+                  : 'Select date...'}
+              </Text>
+              <Ionicons name="calendar" size={20} color="#666" />
+            </View>
+          </TouchableOpacity>
+        )}
 
         <TouchableOpacity
           style={styles.submitButton}

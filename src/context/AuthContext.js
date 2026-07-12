@@ -1,8 +1,83 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { auth, db } from '../../firebaseConfig';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc, updateDoc, query, collection, getDocs, where, addDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, deleteDoc, query, collection, getDocs, where } from 'firebase/firestore';
 import { registerAndSavePushToken } from '../services/notifications';
+import { migrateLegacyUserDocs } from '../services/firestoreService';
+import { recordCheckOut } from '../services/attendanceService';
+
+// Guarantee a canonical users/{uid} document exists. The Firestore security
+// rules resolve isAdmin()/isExecutive() via get(users/{request.auth.uid}), so
+// the doc id must equal the auth UID. Legacy docs were created with addDoc
+// (random id + a `uid` field), which the rules can't resolve — self-heal here.
+const ensureCanonicalUserDoc = async (currentUser) => {
+  const uid = currentUser.uid;
+  const canonicalRef = doc(db, 'users', uid);
+  const canonicalSnap = await getDoc(canonicalRef);
+
+  if (canonicalSnap.exists()) {
+    const data = canonicalSnap.data();
+    if (!data.role) {
+      await setDoc(canonicalRef, { role: 'Admin' }, { merge: true });
+      data.role = 'Admin';
+    }
+    return { id: uid, ...data };
+  }
+
+  // No canonical doc yet — carry over a legacy doc's data if one exists.
+  const legacy = await getDocs(query(collection(db, 'users'), where('uid', '==', uid)));
+  const legacyData = legacy.empty ? null : legacy.docs[0].data();
+
+  const data = {
+    totalLeadsAssigned: 0,
+    leadsClosed: 0,
+    leadsWon: 0,
+    leadsLost: 0,
+    ...(legacyData || {}),
+    uid,
+    email: currentUser.email,
+    name: legacyData?.name || currentUser.email?.split('@')[0] || 'Admin',
+    role: legacyData?.role || 'Admin',
+  };
+  if (!legacyData?.createdAt) data.createdAt = new Date();
+
+  await setDoc(canonicalRef, data, { merge: true });
+  return { id: uid, ...data };
+};
+
+// Locate a Channel Partner record for this user, handling both the canonical
+// channelPartners/{uid} doc (new registrations) and legacy random-id docs that
+// carry a `uid` field (old registrations). Self-heals legacy docs to the
+// canonical path so the security rules' isChannelPartner() (exists check) works.
+// Returns the CP data, or null if the user is not a Channel Partner.
+const findChannelPartner = async (uid) => {
+  // Only read the canonical channelPartners/{uid} document. A collection query
+  // (where uid == ...) is rejected by the security rules for non-admins — the
+  // channelPartners read rule allows only isAdmin() or owning that exact doc —
+  // so attempting it throws permission-denied on every Admin/Executive login.
+  // New registrations are keyed by uid, so getDoc is sufficient.
+  const canonicalSnap = await getDoc(doc(db, 'channelPartners', uid));
+  if (!canonicalSnap.exists()) {
+    return null;
+  }
+  const data = canonicalSnap.data();
+
+  // A Channel Partner must NOT have a users/{uid} document — an earlier buggy
+  // login may have created one with role 'Admin', which would wrongly satisfy
+  // isAdmin() in the security rules. Remove it (allowed: auth.uid == userId).
+  try {
+    const strayRef = doc(db, 'users', uid);
+    const straySnap = await getDoc(strayRef);
+    if (straySnap.exists()) {
+      await deleteDoc(strayRef);
+      console.log('Removed stray users doc for Channel Partner', uid);
+    }
+  } catch (e) {
+    console.log('Stray users cleanup skipped:', e?.message);
+  }
+
+  return data;
+};
 
 const AuthContext = createContext();
 
@@ -27,59 +102,66 @@ export const AuthProvider = ({ children }) => {
       console.log('isInitialized:', isInitialized);
       
       if (currentUser) {
+        // We're about to resolve the role via async Firestore lookups. Mark as
+        // loading so the navigator shows a spinner instead of briefly defaulting
+        // to the Executive dashboard while userRole is still null.
+        setLoading(true);
         setUser(currentUser);
-        
+
         try {
-          // Try to get user document by UID (since createUser uses addDoc, not doc with UID)
-          const q = query(collection(db, 'users'), where('uid', '==', currentUser.uid));
-          const snapshot = await getDocs(q);
-          
-          if (snapshot.empty) {
-            console.log('User document does not exist, creating one with Admin role');
-            // Create user document with Admin role
-            const newUserRef = await addDoc(collection(db, 'users'), {
+          // First check if user is a Channel Partner (canonical or legacy doc).
+          const cpData = await findChannelPartner(currentUser.uid);
+
+          if (cpData) {
+            // User is a Channel Partner
+            console.log('Channel Partner data retrieved:', cpData);
+
+            setUserRole('ChannelPartner');
+            setUserData({
               uid: currentUser.uid,
               email: currentUser.email,
-              role: 'Admin',
-              name: currentUser.email?.split('@')[0] || 'Admin',
-              phone: '',
-              createdAt: new Date(),
-              totalLeadsAssigned: 0,
-              leadsClosed: 0,
-              leadsWon: 0,
-              leadsLost: 0
+              role: 'ChannelPartner',
+              name: cpData.name,
+              phone: cpData.phone,
+              company: cpData.company,
+              status: cpData.status,
+              ...cpData
             });
-            console.log('User document created successfully');
-            setUserRole('Admin');
-            setUserData({ uid: currentUser.uid, email: currentUser.email, role: 'Admin', name: currentUser.email?.split('@')[0] || 'Admin' });
           } else {
-            const doc = snapshot.docs[0];
-            const data = doc.data();
-            console.log('User data retrieved:', data);
-            console.log('User role:', data.role);
-            
-            // If role is missing, set it to Admin
-            if (!data.role) {
-              console.log('User role is missing, setting to Admin');
-              await updateDoc(doc.ref, { role: 'Admin' });
-              data.role = 'Admin';
-            }
-            
+            // Admin/Executive. The security rules look up users/{uid} by doc id
+            // (isAdmin()/isExecutive()), so we must guarantee a canonical
+            // users/{currentUser.uid} document exists. Legacy docs were created
+            // with random ids (addDoc) and a `uid` field, which the rules can't
+            // resolve — so self-heal on login.
+            const data = await ensureCanonicalUserDoc(currentUser);
+            console.log('User data retrieved:', data, 'role:', data.role);
+
             setUserRole(data.role);
             setUserData(data);
 
-            // Register this device for push so the executive receives
-            // "lead assigned" notifications. Runs in the background.
-            if (data.role === 'Executive') {
+            // Register this device for push. Executives receive "lead assigned"
+            // notifications; Admins receive "new CP lead / new CP registered"
+            // notifications (sent server-side by the Apps Script). Background.
+            if (data.role === 'Executive' || data.role === 'Admin') {
               registerAndSavePushToken(currentUser.uid).catch((e) =>
                 console.log('Push registration failed:', e?.message)
+              );
+            }
+
+            // Once an admin is signed in (and thus passes isAdmin() in the
+            // rules), clean up any remaining legacy user docs so the whole
+            // collection converges to canonical users/{uid}. Fire-and-forget.
+            if (data.role === 'Admin') {
+              migrateLegacyUserDocs().catch((e) =>
+                console.log('User doc migration skipped:', e?.message)
               );
             }
           }
         } catch (error) {
           console.error('Error fetching user data:', error);
           console.error('Error details:', error.code, error.message);
-          // Don't set user to null on error, just set role to null
+          // On permission errors, still set user but with null role
+          // This allows logout to work even if Firestore permissions are misconfigured
           setUserRole(null);
           setUserData(null);
         }
@@ -104,11 +186,20 @@ export const AuthProvider = ({ children }) => {
 
   const logout = async () => {
     try {
+      console.log('Starting logout process...');
+      // Record attendance check-out for executives BEFORE signing out (the
+      // Firestore write needs the user to still be authenticated). Best-effort.
+      if (userRole === 'Executive' && user?.uid) {
+        await recordCheckOut(user.uid).catch(() => {});
+      }
       await signOut(auth);
+      console.log('Firebase signOut successful');
       // Clear local state immediately
       setUser(null);
       setUserRole(null);
       setUserData(null);
+      setIsInitialized(false);
+      console.log('Local state cleared');
     } catch (error) {
       console.error('Error logging out:', error);
       throw error;

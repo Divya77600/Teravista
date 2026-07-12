@@ -17,6 +17,79 @@ import {
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { sendLeadAssignedPush } from './pushSender';
+import { normalizePhone } from './googleSheetsService';
+
+/* ------------------------------------------------------------------ */
+/* Lead dedup index — leadIndex/{normalizedPhone}                       */
+/* A shared registry keyed by normalized phone so every source (main    */
+/* leads, CP leads, sheet imports) can be de-duplicated with one getDoc.*/
+/* ------------------------------------------------------------------ */
+
+// True if a lead with this phone already exists anywhere in the system.
+export const leadExistsByPhone = async (phone) => {
+  const norm = normalizePhone(phone);
+  if (!norm) return false;
+  try {
+    const snap = await getDoc(doc(db, 'leadIndex', norm));
+    return snap.exists();
+  } catch (e) {
+    console.log('leadExistsByPhone failed:', e?.message);
+    return false; // on error, don't block submission
+  }
+};
+
+// Register a phone in the dedup index. Fire-and-forget (never throws).
+export const upsertLeadIndex = async ({ phone, name, email, source }) => {
+  const norm = normalizePhone(phone);
+  if (!norm) return;
+  try {
+    await setDoc(
+      doc(db, 'leadIndex', norm),
+      { phone: norm, name: name || '', email: email || '', source: source || 'lead', createdAt: serverTimestamp() },
+      { merge: true }
+    );
+  } catch (e) {
+    console.log('upsertLeadIndex failed:', e?.message);
+  }
+};
+
+export const removeLeadIndex = async (phone) => {
+  const norm = normalizePhone(phone);
+  if (!norm) return;
+  try {
+    await deleteDoc(doc(db, 'leadIndex', norm));
+  } catch (e) {
+    console.log('removeLeadIndex failed:', e?.message);
+  }
+};
+
+// One-time backfill: index every existing lead + CP lead. Admin-only (reads all).
+export const backfillLeadIndex = async () => {
+  const leadsSnap = await getDocs(collection(db, 'leads'));
+  for (const d of leadsSnap.docs) {
+    const data = d.data();
+    await upsertLeadIndex({ phone: data.phone, name: data.name, email: data.email, source: 'lead' });
+  }
+  const cpSnap = await getDocs(collection(db, 'cpLeads'));
+  for (const d of cpSnap.docs) {
+    const data = d.data();
+    await upsertLeadIndex({ phone: data.leadPhone, name: data.leadName, email: data.leadEmail, source: 'cpLead' });
+  }
+  console.log('leadIndex backfill complete:', leadsSnap.size, 'leads +', cpSnap.size, 'cpLeads');
+};
+
+// Run the backfill a single time (guarded by a meta flag).
+export const runLeadIndexBackfillOnce = async () => {
+  try {
+    const flagRef = doc(db, 'meta', 'leadIndexBackfill');
+    const flag = await getDoc(flagRef);
+    if (flag.exists() && flag.data().done) return;
+    await backfillLeadIndex();
+    await setDoc(flagRef, { done: true, at: serverTimestamp() }, { merge: true });
+  } catch (e) {
+    console.log('runLeadIndexBackfillOnce skipped:', e?.message);
+  }
+};
 
 // Convert a createdAt value to milliseconds. Handles Firestore Timestamp
 // objects (serverTimestamp), plain {seconds} objects, ISO strings and Dates.
@@ -38,13 +111,20 @@ const getNextRoundRobinExecutiveUid = async () => {
     .sort(); // stable order across calls
   if (uids.length === 0) return '';
 
-  const counterRef = doc(db, 'meta', 'leadAssignment');
-  const counterSnap = await getDoc(counterRef);
-  const index = counterSnap.exists() ? (counterSnap.data().index || 0) : 0;
-
-  const chosen = uids[index % uids.length];
-  await setDoc(counterRef, { index: index + 1 }, { merge: true });
-  return chosen;
+  // Persist a rotating counter so leads spread evenly. If the meta doc can't be
+  // read/written (e.g. Firestore rules not deployed), fall back to a time-based
+  // index so lead creation still succeeds instead of throwing.
+  let index = 0;
+  try {
+    const counterRef = doc(db, 'meta', 'leadAssignment');
+    const counterSnap = await getDoc(counterRef);
+    index = counterSnap.exists() ? (counterSnap.data().index || 0) : 0;
+    await setDoc(counterRef, { index: index + 1 }, { merge: true });
+  } catch (e) {
+    console.log('Round-robin counter unavailable, using fallback:', e?.message);
+    index = Math.floor(Date.now() / 1000);
+  }
+  return uids[index % uids.length];
 };
 
 // Lead Services
@@ -67,16 +147,24 @@ export const createLead = async (leadData) => {
     };
     const docRef = await addDoc(collection(db, 'leads'), leadWithTimestamp);
 
-    // Update the assigned executive's totalLeadsAssigned count
+    // Register the phone in the dedup index (used to block duplicate CP leads).
+    await upsertLeadIndex({ phone: leadData.phone, name: leadData.name, email: leadData.email, source: 'lead' });
+
+    // Update the assigned executive's totalLeadsAssigned count. Best-effort —
+    // the lead has already been created, so a failure here must not throw.
     if (assignedTo) {
-      const q = query(collection(db, 'users'), where('uid', '==', assignedTo));
-      const snapshot = await getDocs(q);
-      if (!snapshot.empty) {
-        const userDoc = snapshot.docs[0];
-        const currentCount = userDoc.data().totalLeadsAssigned || 0;
-        await updateDoc(userDoc.ref, {
-          totalLeadsAssigned: currentCount + 1
-        });
+      try {
+        const q = query(collection(db, 'users'), where('uid', '==', assignedTo));
+        const snapshot = await getDocs(q);
+        if (!snapshot.empty) {
+          const userDoc = snapshot.docs[0];
+          const currentCount = userDoc.data().totalLeadsAssigned || 0;
+          await updateDoc(userDoc.ref, {
+            totalLeadsAssigned: currentCount + 1
+          });
+        }
+      } catch (e) {
+        console.log('totalLeadsAssigned update skipped:', e?.message);
       }
 
       // Notify the assigned executive (fire-and-forget)
@@ -125,20 +213,98 @@ export const getAssignedLeads = async (executiveId) => {
       console.warn('getAssignedLeads called with undefined executiveId');
       return [];
     }
+    
+    // Get regular leads assigned to executive
     const q = query(
       collection(db, 'leads'), 
       where('assignedTo', '==', executiveId)
     );
     const snapshot = await getDocs(q);
-    const leads = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const leads = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), source: 'direct' }));
+    
+    // Get CP leads assigned to executive
+    const cpQuery = query(
+      collection(db, 'cpLeads'),
+      where('assignedTo', '==', executiveId)
+    );
+    const cpSnapshot = await getDocs(cpQuery);
+    const cpLeads = cpSnapshot.docs.map(doc => ({ 
+      id: doc.id, 
+      ...doc.data(), 
+      source: 'channelPartner',
+      // Map CP lead fields to match regular lead structure
+      name: doc.data().leadName,
+      email: doc.data().leadEmail,
+      phone: doc.data().leadPhone,
+      villaType: doc.data().projectInterest,
+      budget: doc.data().budget
+    }));
+    
+    // Combine both lead types
+    const allLeads = [...leads, ...cpLeads];
+    
     // Sort by createdAt in descending order (newest first)
-    leads.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-    console.log('Fetched assigned leads:', leads.length);
-    return leads;
+    allLeads.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    console.log('Fetched assigned leads:', allLeads.length, '(direct:', leads.length, ', CP:', cpLeads.length, ')');
+    return allLeads;
   } catch (error) {
     console.error('Error getting assigned leads:', error);
     throw error;
   }
+};
+
+// Real-time subscription to all leads (admin views). Calls `callback(leads)`
+// on every change and returns an unsubscribe function.
+export const subscribeToAllLeads = (callback) => {
+  const q = query(collection(db, 'leads'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const leads = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      leads.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      callback(leads);
+    },
+    (error) => console.error('subscribeToAllLeads error:', error)
+  );
+};
+
+// Real-time subscription to an executive's leads (direct + Channel Partner).
+// Returns an unsubscribe function that tears down both listeners.
+export const subscribeToAssignedLeads = (executiveId, callback) => {
+  if (!executiveId) {
+    callback([]);
+    return () => {};
+  }
+  let direct = [];
+  let cp = [];
+  const emit = () => {
+    const all = [...direct, ...cp];
+    all.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    callback(all);
+  };
+  const unsubDirect = onSnapshot(
+    query(collection(db, 'leads'), where('assignedTo', '==', executiveId)),
+    (snap) => { direct = snap.docs.map(d => ({ id: d.id, ...d.data(), source: 'direct' })); emit(); },
+    (e) => console.error('subscribeToAssignedLeads(leads) error:', e)
+  );
+  const unsubCp = onSnapshot(
+    query(collection(db, 'cpLeads'), where('assignedTo', '==', executiveId)),
+    (snap) => {
+      cp = snap.docs.map(d => ({
+        id: d.id,
+        ...d.data(),
+        source: 'channelPartner',
+        name: d.data().leadName,
+        email: d.data().leadEmail,
+        phone: d.data().leadPhone,
+        villaType: d.data().projectInterest,
+        budget: d.data().budget,
+      }));
+      emit();
+    },
+    (e) => console.error('subscribeToAssignedLeads(cpLeads) error:', e)
+  );
+  return () => { unsubDirect(); unsubCp(); };
 };
 
 export const updateLead = async (leadId, leadData) => {
@@ -183,9 +349,124 @@ export const updateLead = async (leadId, leadData) => {
   }
 };
 
+// CP Lead Services - for Channel Partner leads
+export const updateCPLead = async (leadId, leadData) => {
+  try {
+    const leadRef = doc(db, 'cpLeads', leadId);
+    
+    // Get the current CP lead data
+    const currentLead = await getCPLead(leadId);
+    
+    await updateDoc(leadRef, {
+      ...leadData,
+      lastUpdated: serverTimestamp()
+    });
+
+    // Update executive's leadsClosed count if status changed to converted
+    if (currentLead && currentLead.assignedTo) {
+      const oldStatus = currentLead.status;
+      const newStatus = leadData.status;
+      
+      // If status changed to converted, increment leadsClosed
+      if (oldStatus !== 'converted' && newStatus === 'converted') {
+        const q = query(collection(db, 'users'), where('uid', '==', currentLead.assignedTo));
+        const snapshot = await getDocs(q);
+        if (!snapshot.empty) {
+          const userDoc = snapshot.docs[0];
+          const currentCount = userDoc.data().leadsClosed || 0;
+          await updateDoc(userDoc.ref, {
+            leadsClosed: currentCount + 1
+          });
+        }
+      }
+      
+      // Update CP's converted count
+      if (newStatus === 'converted') {
+        const cpQuery = query(collection(db, 'channelPartners'), where('uid', '==', currentLead.channelPartnerId));
+        const cpSnapshot = await getDocs(cpQuery);
+        if (!cpSnapshot.empty) {
+          const cpDoc = cpSnapshot.docs[0];
+          const currentConverted = cpDoc.data().totalLeadsConverted || 0;
+          await updateDoc(cpDoc.ref, {
+            totalLeadsConverted: currentConverted + 1
+          });
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Error updating CP lead:', error);
+    throw error;
+  }
+};
+
+// Returns true if the auth uid belongs to a Channel Partner account — either a
+// canonical channelPartners/{uid} doc, or a legacy random-id doc with a `uid`
+// field. Used to keep Channel Partners out of the internal team login.
+export const isChannelPartnerAccount = async (uid) => {
+  if (!uid) return false;
+  // Only read the canonical doc — a collection query on channelPartners is
+  // rejected by the security rules for non-admins (see findChannelPartner).
+  const canonical = await getDoc(doc(db, 'channelPartners', uid));
+  return canonical.exists();
+};
+
+export const getCPLead = async (leadId) => {
+  try {
+    const docRef = doc(db, 'cpLeads', leadId);
+    const docSnap = await getDoc(docRef);
+    if (docSnap.exists()) {
+      return { id: docSnap.id, ...docSnap.data() };
+    }
+    return null;
+  } catch (error) {
+    console.error('Error getting CP lead:', error);
+    throw error;
+  }
+};
+
+// Assign a Channel Partner lead to an executive, mirroring the direct-lead
+// flow: bump the executive's assigned count and send them a push notification.
+export const assignCPLeadToExecutive = async (leadId, executiveId) => {
+  try {
+    console.log('Assigning CP lead', leadId, 'to executive', executiveId);
+    const leadRef = doc(db, 'cpLeads', leadId);
+    await updateDoc(leadRef, {
+      assignedTo: executiveId,
+      assignedAt: serverTimestamp(),
+      lastUpdated: serverTimestamp()
+    });
+
+    // Update executive's totalLeadsAssigned count
+    const q = query(collection(db, 'users'), where('uid', '==', executiveId));
+    const snapshot = await getDocs(q);
+    if (!snapshot.empty) {
+      const userDoc = snapshot.docs[0];
+      const currentCount = userDoc.data().totalLeadsAssigned || 0;
+      await updateDoc(userDoc.ref, {
+        totalLeadsAssigned: currentCount + 1
+      });
+    } else {
+      console.warn('Executive not found with UID:', executiveId);
+    }
+
+    // Notify the newly assigned executive (fire-and-forget). CP leads store the
+    // lead's name under leadName, so map it to what sendLeadAssignedPush expects.
+    const leadSnap = await getDoc(leadRef);
+    const leadData = leadSnap.exists() ? leadSnap.data() : null;
+    sendLeadAssignedPush(executiveId, leadData ? { name: leadData.leadName } : null);
+  } catch (error) {
+    console.error('Error assigning CP lead:', error);
+    throw error;
+  }
+};
+
 export const deleteLead = async (leadId) => {
   try {
+    // Grab the phone first so we can free its dedup-index entry after deleting.
+    const snap = await getDoc(doc(db, 'leads', leadId));
+    const phone = snap.exists() ? snap.data().phone : null;
     await deleteDoc(doc(db, 'leads', leadId));
+    if (phone) await removeLeadIndex(phone);
   } catch (error) {
     console.error('Error deleting lead:', error);
     throw error;
@@ -256,12 +537,36 @@ export const createUser = async (userData) => {
       leadsWon: 0,
       leadsLost: 0
     };
+    // Key the document by the auth UID so the Firestore security rules, which
+    // look up users/{request.auth.uid} in isAdmin()/isExecutive(), resolve.
+    if (userData.uid) {
+      await setDoc(doc(db, 'users', userData.uid), userWithTimestamp);
+      return userData.uid;
+    }
     const docRef = await addDoc(collection(db, 'users'), userWithTimestamp);
     return docRef.id;
   } catch (error) {
     console.error('Error creating user:', error);
     throw error;
   }
+};
+
+// One-time cleanup: re-key any legacy users/{randomId} documents to the
+// canonical users/{uid} path and delete the legacy copy. Requires the caller
+// to be an Admin (per security rules). Safe to run repeatedly — it's a no-op
+// once every doc's id already equals its uid.
+export const migrateLegacyUserDocs = async () => {
+  const snapshot = await getDocs(collection(db, 'users'));
+  let migrated = 0;
+  for (const d of snapshot.docs) {
+    const data = d.data();
+    if (!data.uid || d.id === data.uid) continue; // already canonical
+    await setDoc(doc(db, 'users', data.uid), data, { merge: true });
+    await deleteDoc(d.ref);
+    migrated += 1;
+    console.log('Migrated legacy user doc', d.id, '->', data.uid);
+  }
+  if (migrated > 0) console.log('User doc migration complete:', migrated, 'migrated');
 };
 
 export const getUserByUid = async (uid) => {
@@ -293,7 +598,18 @@ export const getAllUsers = async () => {
   try {
     const q = query(collection(db, 'users'), where('role', '==', 'Executive'));
     const snapshot = await getDocs(q);
-    const users = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const rawUsers = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+
+    // De-duplicate by uid. A user may have both a legacy random-id document and
+    // a canonical users/{uid} document (created by the login self-heal). Prefer
+    // the canonical one (doc id === uid).
+    const byUid = new Map();
+    for (const u of rawUsers) {
+      const key = u.uid || u.id;
+      const existing = byUid.get(key);
+      if (!existing || u.id === u.uid) byUid.set(key, u);
+    }
+    const users = Array.from(byUid.values());
     console.log('Fetched executives:', users.length);
     
     // Calculate actual counts from leads for each executive
@@ -309,11 +625,26 @@ export const getAllUsers = async () => {
         // Get closed leads count (Won or Lost) - filter in JavaScript to avoid composite index
         const allAssignedLeads = assignedSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         const closedCount = allAssignedLeads.filter(lead => lead.status === 'Won' || lead.status === 'Lost').length;
-        
+        // Collect the timestamps of "Call" and "Site Visit" follow-ups so the
+        // dashboard can filter activity by Today / This Week / This Month.
+        const callEvents = [];
+        const siteVisitEvents = [];
+        allAssignedLeads.forEach(lead => {
+          (lead.followUpHistory || []).forEach(f => {
+            if (!f.createdAt) return;
+            if (f.type === 'Call') callEvents.push(f.createdAt);
+            else if (f.type === 'Site Visit') siteVisitEvents.push(f.createdAt);
+          });
+        });
+
         return {
           ...user,
           totalLeadsAssigned: assignedCount,
-          leadsClosed: closedCount
+          leadsClosed: closedCount,
+          callsMade: callEvents.length,
+          siteVisits: siteVisitEvents.length,
+          callEvents,
+          siteVisitEvents
         };
       } catch (error) {
         console.error('Error calculating counts for user:', user.name, error);

@@ -12,6 +12,14 @@ export const USER_ROLES = {
   EXECUTIVE: 'Executive'
 };
 
+// Office geofence for executive attendance. A check-in is recorded only when the
+// executive is within `radiusM` metres of this point.
+export const OFFICE_LOCATION = {
+  lat: 12.8225,
+  lng: 77.6278,
+  radiusM: 1000,
+};
+
 export const FOLLOW_UP_TYPES = {
   CALL: 'Call',
   SITE_VISIT: 'Site Visit',

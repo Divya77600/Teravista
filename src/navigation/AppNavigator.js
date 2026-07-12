@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform, View, ActivityIndicator } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -9,12 +10,23 @@ import { navigationRef } from './navigationRef';
 // Auth Screens
 import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
+import LandingScreen from '../screens/LandingScreen';
+
+// Channel Partner Screens
+import CPLoginScreen from '../screens/channelPartner/CPLoginScreen';
+import CPRegistrationScreen from '../screens/channelPartner/CPRegistrationScreen';
+import CPDashboardScreen from '../screens/channelPartner/CPDashboardScreen';
+import CPLeadSubmissionScreen from '../screens/channelPartner/CPLeadSubmissionScreen';
+import CPWebOnlyScreen from '../screens/channelPartner/CPWebOnlyScreen';
 
 // Admin Screens
 import AdminDashboard from '../screens/admin/AdminDashboard';
 import LeadManagementScreen from '../screens/admin/LeadManagementScreen';
 import AddEditLeadScreen from '../screens/admin/AddEditLeadScreen';
 import ExecutivePerformanceScreen from '../screens/admin/ExecutivePerformanceScreen';
+import CPManagementScreen from '../screens/admin/CPManagementScreen';
+import CPLeadsScreen from '../screens/admin/CPLeadsScreen';
+import AttendanceScreen from '../screens/admin/AttendanceScreen';
 
 // Executive Screens
 import ExecutiveDashboard from '../screens/executive/ExecutiveDashboard';
@@ -76,6 +88,28 @@ const ExecutiveTabs = () => (
   </Tab.Navigator>
 );
 
+const CPTabs = () => (
+  <Tab.Navigator
+    screenOptions={({ route }) => ({
+      tabBarIcon: ({ focused, color, size }) => {
+        let iconName;
+        if (route.name === 'Dashboard') {
+          iconName = focused ? 'home' : 'home-outline';
+        } else if (route.name === 'Submit Lead') {
+          iconName = focused ? 'add-circle' : 'add-circle-outline';
+        }
+        return <Ionicons name={iconName} size={size} color={color} />;
+      },
+      tabBarActiveTintColor: '#007AFF',
+      tabBarInactiveTintColor: 'gray',
+      headerShown: false
+    })}
+  >
+    <Tab.Screen name="Dashboard" component={CPDashboardScreen} />
+    <Tab.Screen name="Submit Lead" component={CPLeadSubmissionScreen} />
+  </Tab.Navigator>
+);
+
 const AppNavigator = () => {
   const { user, userRole, loading } = useAuth();
 
@@ -84,25 +118,62 @@ const AppNavigator = () => {
   console.log('AppNavigator - loading:', loading);
 
   if (loading) {
-    return null; // You could add a loading screen here
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f5f5f5' }}>
+        <ActivityIndicator size="large" color="#007AFF" />
+      </View>
+    );
   }
 
   return (
     <NavigationContainer ref={navigationRef}>
       <Stack.Navigator>
         {!user ? (
-          <>
-            <Stack.Screen 
-              name="Login" 
-              component={LoginScreen} 
-              options={{ headerShown: false }}
-            />
-            <Stack.Screen 
-              name="Register" 
-              component={RegisterScreen} 
-              options={{ headerShown: false }}
-            />
-          </>
+          Platform.OS === 'web' ? (
+            // Web: landing page with logins for everyone (Admin/Executive + CP).
+            <>
+              <Stack.Screen
+                name="Landing"
+                component={LandingScreen}
+                options={{ headerShown: false }}
+              />
+              <Stack.Screen
+                name="Login"
+                component={LoginScreen}
+                options={{ headerShown: false }}
+              />
+              <Stack.Screen
+                name="Register"
+                component={RegisterScreen}
+                options={{ headerShown: false }}
+              />
+              {/* Channel Partner Auth Screens - web only */}
+              <Stack.Screen
+                name="CPLogin"
+                component={CPLoginScreen}
+                options={{ headerShown: false }}
+              />
+              <Stack.Screen
+                name="CPRegistration"
+                component={CPRegistrationScreen}
+                options={{ headerShown: false }}
+              />
+            </>
+          ) : (
+            // Mobile: internal team only. No landing page, no Channel Partner access.
+            <>
+              <Stack.Screen
+                name="Login"
+                component={LoginScreen}
+                options={{ headerShown: false }}
+              />
+              <Stack.Screen
+                name="Register"
+                component={RegisterScreen}
+                options={{ headerShown: false }}
+              />
+            </>
+          )
         ) : userRole === 'Admin' ? (
           <>
             <Stack.Screen 
@@ -113,6 +184,21 @@ const AppNavigator = () => {
             <Stack.Screen
               name="ExecutiveLeads"
               component={LeadManagementScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="CPManagement"
+              component={CPManagementScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="CPLeads"
+              component={CPLeadsScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="Attendance"
+              component={AttendanceScreen}
               options={{ headerShown: false }}
             />
             <Stack.Screen
@@ -130,6 +216,23 @@ const AppNavigator = () => {
               component={AddFollowUpScreen}
               options={{ title: 'Add Follow-up' }}
             />
+          </>
+        ) : userRole === 'ChannelPartner' ? (
+          <>
+            {Platform.OS === 'web' ? (
+              <Stack.Screen
+                name="CPTabs"
+                component={CPTabs}
+                options={{ headerShown: false }}
+              />
+            ) : (
+              // Channel Partners are restricted to the web portal on mobile.
+              <Stack.Screen
+                name="CPWebOnly"
+                component={CPWebOnlyScreen}
+                options={{ headerShown: false }}
+              />
+            )}
           </>
         ) : (
           <>

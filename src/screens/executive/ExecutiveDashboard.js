@@ -1,64 +1,58 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform, StatusBar } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
-import { getAssignedLeads } from '../../services/firestoreService';
+import { useDialog } from '../../context/DialogContext';
+import { subscribeToAssignedLeads } from '../../services/firestoreService';
+import { recordCheckIn } from '../../services/attendanceService';
 import { LEAD_STATUS } from '../../constants/constants';
 
 const ExecutiveDashboard = ({ navigation }) => {
   const { userData, logout } = useAuth();
+  const { confirm } = useDialog();
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useFocusEffect(
-    React.useCallback(() => {
-      loadLeads();
-    }, [userData?.uid])
-  );
-
-  const loadLeads = async () => {
+  // Live subscription so dashboard counts update the moment a lead is assigned.
+  useEffect(() => {
     if (!userData?.uid) {
-      console.warn('loadLeads called without userData.uid');
       setLeads([]);
       setLoading(false);
       return;
     }
-    try {
-      setLoading(true);
-      const leadsData = await getAssignedLeads(userData?.uid);
-      console.log('ExecutiveDashboard - Loaded leads:', leadsData.length);
+    setLoading(true);
+    const unsubscribe = subscribeToAssignedLeads(userData.uid, (leadsData) => {
       setLeads(leadsData);
-    } catch (error) {
-      console.error('Error loading leads:', error);
-      setLeads([]);
-    } finally {
       setLoading(false);
-    }
-  };
+    });
+    return unsubscribe;
+  }, [userData?.uid]);
 
-  const handleLogout = () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await logout();
-            } catch (error) {
-              Alert.alert('Error', 'Failed to logout');
-            }
-          },
-        },
-      ]
-    );
+  // Attendance: silently record the first in-range check-in of the day.
+  // Does not block anything and never surfaces errors to the executive.
+  useEffect(() => {
+    if (userData?.uid) {
+      recordCheckIn({ uid: userData.uid, name: userData.name });
+    }
+  }, [userData?.uid]);
+
+  const handleLogout = async () => {
+    const ok = await confirm({
+      title: 'Logout',
+      message: 'Are you sure you want to logout?',
+      confirmText: 'Logout',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await logout();
+      // On web, reload to guarantee a clean state.
+      if (Platform.OS === 'web') {
+        window.location.reload();
+      }
+    } catch (error) {
+      Alert.alert('Error', 'Failed to logout');
+    }
   };
 
   if (loading) {

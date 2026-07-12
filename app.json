@@ -35,6 +35,12 @@
         {
           "color": "#007AFF"
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Terra Vista uses your location to mark your attendance when you are at the office."
+        }
       ]
     ],
     "updates": {

@@ -2,15 +2,53 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform, StatusBar } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
+import { useDialog } from '../../context/DialogContext';
 import { useFocusEffect } from '@react-navigation/native';
-import { getLeadStatistics, getAllUsers } from '../../services/firestoreService';
+import { getLeadStatistics, getAllUsers, runLeadIndexBackfillOnce } from '../../services/firestoreService';
 import { LEAD_STATUS } from '../../constants/constants';
+
+const EXEC_FILTERS = [
+  { key: 'today', label: 'Today' },
+  { key: 'week', label: 'This Week' },
+  { key: 'month', label: 'This Month' },
+  { key: 'all', label: 'All' },
+];
+
+// Start (local) of the selected activity window. Returns null for 'all'.
+const getWindowStartMs = (filter) => {
+  const now = new Date();
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (filter === 'today') return midnight.getTime();
+  if (filter === 'week') {
+    const day = midnight.getDay(); // 0=Sun..6=Sat
+    const sinceMonday = day === 0 ? 6 : day - 1;
+    return new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() - sinceMonday).getTime();
+  }
+  if (filter === 'month') return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  return null; // 'all'
+};
+
+// Count activity timestamps at or after the window start.
+const countInWindow = (events, startMs) => {
+  if (!events || !events.length) return 0;
+  if (startMs == null) return events.length;
+  return events.reduce((n, ts) => (new Date(ts).getTime() >= startMs ? n + 1 : n), 0);
+};
 
 const AdminDashboard = ({ navigation }) => {
   const { logout, userData } = useAuth();
+  const { confirm, select } = useDialog();
   const [stats, setStats] = useState(null);
   const [executives, setExecutives] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [execFilter, setExecFilter] = useState('all');
+
+  // One-time: populate the dedup index (leadIndex) from existing leads + CP leads
+  // so pre-existing leads are caught by the duplicate check. Guarded so it only
+  // runs once. Fire-and-forget.
+  useEffect(() => {
+    runLeadIndexBackfillOnce();
+  }, []);
 
   const loadData = async () => {
     try {
@@ -25,34 +63,32 @@ const AdminDashboard = ({ navigation }) => {
     }
   };
 
+  // Leads are imported from the (private) Google Sheet server-side by the
+  // Apps Script (google-apps-script/SheetToFirestore.gs) and land in Firestore;
+  // the dashboard just reads them. No client-side sheet fetching here.
   useFocusEffect(
     React.useCallback(() => {
       loadData();
     }, [])
   );
 
-  const handleLogout = () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await logout();
-            } catch (error) {
-              Alert.alert('Error', 'Failed to logout');
-            }
-          },
-        },
-      ]
-    );
+  const handleLogout = async () => {
+    const ok = await confirm({
+      title: 'Logout',
+      message: 'Are you sure you want to logout?',
+      confirmText: 'Logout',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await logout();
+      // On web, reload to guarantee a clean state.
+      if (Platform.OS === 'web') {
+        window.location.reload();
+      }
+    } catch (error) {
+      Alert.alert('Error', 'Failed to logout');
+    }
   };
 
   if (loading) {
@@ -74,6 +110,18 @@ const AdminDashboard = ({ navigation }) => {
       </View>
     </TouchableOpacity>
   );
+
+  const windowStartMs = getWindowStartMs(execFilter);
+  const execFilterLabel = EXEC_FILTERS.find((f) => f.key === execFilter)?.label || 'All';
+
+  const openExecFilter = async () => {
+    const choice = await select({
+      title: 'Filter activity',
+      options: EXEC_FILTERS.map((f) => ({ label: f.label, value: f.key })),
+      value: execFilter,
+    });
+    if (choice != null) setExecFilter(choice);
+  };
 
   return (
     <ScrollView style={styles.container}>
@@ -149,20 +197,38 @@ const AdminDashboard = ({ navigation }) => {
       </View>
 
       <View style={styles.quickActions}>
-        <TouchableOpacity 
-          style={styles.quickActionButton}
-          onPress={() => navigation.navigate('AddEditLead')}
-        >
-          <Ionicons name="add-circle" size={24} color="#007AFF" />
-          <Text style={styles.quickActionText}>Create Lead</Text>
-        </TouchableOpacity>
-        <TouchableOpacity 
-          style={styles.quickActionButton}
-          onPress={() => navigation.navigate('Leads')}
-        >
-          <Ionicons name="list" size={24} color="#007AFF" />
-          <Text style={styles.quickActionText}>Manage Leads</Text>
-        </TouchableOpacity>
+        <View style={styles.quickActionsRow}>
+          <TouchableOpacity
+            style={styles.quickActionButton}
+            onPress={() => navigation.navigate('AddEditLead')}
+          >
+            <Ionicons name="add-circle" size={24} color="#007AFF" />
+            <Text style={styles.quickActionText}>Create Lead</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.quickActionButton}
+            onPress={() => navigation.navigate('Leads')}
+          >
+            <Ionicons name="list" size={24} color="#007AFF" />
+            <Text style={styles.quickActionText}>Manage Leads</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={[styles.quickActionsRow, { marginTop: 10 }]}>
+          <TouchableOpacity
+            style={styles.quickActionButton}
+            onPress={() => navigation.navigate('CPManagement')}
+          >
+            <Ionicons name="people-outline" size={24} color="#34C759" />
+            <Text style={styles.quickActionText}>Channel Partners</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.quickActionButton}
+            onPress={() => navigation.navigate('Attendance')}
+          >
+            <Ionicons name="calendar-outline" size={24} color="#FF9500" />
+            <Text style={styles.quickActionText}>Attendance</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.section}>
@@ -196,7 +262,14 @@ const AdminDashboard = ({ navigation }) => {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Active Executives</Text>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Active Executives</Text>
+          <TouchableOpacity style={styles.filterDropdown} onPress={openExecFilter} activeOpacity={0.7}>
+            <Text style={styles.filterDropdownText}>{execFilterLabel}</Text>
+            <Ionicons name="chevron-down" size={16} color="#007AFF" />
+          </TouchableOpacity>
+        </View>
+
         {executives.length === 0 ? (
           <Text style={styles.noDataText}>No executives registered yet</Text>
         ) : (
@@ -230,6 +303,18 @@ const AdminDashboard = ({ navigation }) => {
                   <Ionicons name="checkmark-done-outline" size={14} color="#34C759" />
                   <Text style={[styles.statPillText, { color: '#34C759' }]}>
                     Closed: {executive.leadsClosed || 0}
+                  </Text>
+                </View>
+                <View style={[styles.statPill, { backgroundColor: '#EDE7F6' }]}>
+                  <Ionicons name="call-outline" size={14} color="#5856D6" />
+                  <Text style={[styles.statPillText, { color: '#5856D6' }]}>
+                    Calls: {countInWindow(executive.callEvents, windowStartMs)}
+                  </Text>
+                </View>
+                <View style={[styles.statPill, { backgroundColor: '#FDE9EF' }]}>
+                  <Ionicons name="location-outline" size={14} color="#FF2D55" />
+                  <Text style={[styles.statPillText, { color: '#FF2D55' }]}>
+                    Site Visits: {countInWindow(executive.siteVisitEvents, windowStartMs)}
                   </Text>
                 </View>
               </View>
@@ -292,8 +377,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   quickActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
     padding: 15,
     backgroundColor: '#fff',
     margin: 15,
@@ -304,13 +387,24 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
   },
+  quickActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
   quickActionButton: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#E3F2FD',
-    paddingHorizontal: 20,
+    paddingHorizontal: 12,
     paddingVertical: 12,
     borderRadius: 8,
+    marginHorizontal: 5,
+  },
+  quickActionButtonFull: {
+    marginHorizontal: 5,
+    marginTop: 10,
   },
   quickActionText: {
     fontSize: 14,
@@ -430,8 +524,29 @@ const styles = StyleSheet.create({
     color: '#666',
     marginTop: 2,
   },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  filterDropdown: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EAF3FF',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 18,
+  },
+  filterDropdownText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#007AFF',
+    marginRight: 4,
+  },
   executiveStatsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     marginTop: 12,
   },
   statPill: {
@@ -441,6 +556,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 16,
     marginRight: 8,
+    marginBottom: 6,
   },
   statPillText: {
     fontSize: 12,

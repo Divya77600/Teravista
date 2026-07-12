@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
-import { getAssignedLeads } from '../../services/firestoreService';
+import { useDialog } from '../../context/DialogContext';
+import { subscribeToAssignedLeads } from '../../services/firestoreService';
 import { LEAD_STATUS } from '../../constants/constants';
 import { exportLeadsToCsv } from '../../utils/exportLeads';
 
@@ -13,6 +13,7 @@ const MyLeadsScreen = ({ navigation, route }) => {
   const { presetStatus, filterTitle, followUpToday } = route.params || {};
   const isDrillDown = !!(presetStatus || followUpToday);
   const { userData } = useAuth();
+  const { select } = useDialog();
   const [leads, setLeads] = useState([]);
   const [filteredLeads, setFilteredLeads] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -20,29 +21,25 @@ const MyLeadsScreen = ({ navigation, route }) => {
   const [statusFilter, setStatusFilter] = useState(presetStatus || 'All');
   const [currentPage, setCurrentPage] = useState(1);
 
-  useFocusEffect(
-    React.useCallback(() => {
-      loadLeads();
-    }, [userData?.uid])
-  );
+  // Live subscription to this executive's leads (direct + Channel Partner).
+  // Newly assigned leads appear instantly without re-opening the screen.
+  useEffect(() => {
+    if (!userData?.uid) {
+      setLeads([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsubscribe = subscribeToAssignedLeads(userData.uid, (leadsData) => {
+      setLeads(leadsData);
+      setLoading(false);
+    });
+    return unsubscribe;
+  }, [userData?.uid]);
 
   useEffect(() => {
     filterLeads();
   }, [leads, searchQuery, statusFilter]);
-
-  const loadLeads = async () => {
-    try {
-      setLoading(true);
-      const leadsData = await getAssignedLeads(userData?.uid);
-      console.log('MyLeadsScreen - Loaded leads:', leadsData.length);
-      setLeads(leadsData);
-    } catch (error) {
-      console.error('Error loading leads:', error);
-      setLeads([]);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const filterLeads = () => {
     let filtered = leads;
@@ -119,6 +116,12 @@ const MyLeadsScreen = ({ navigation, route }) => {
         <View style={styles.leadInfo}>
           <Text style={styles.leadName}>{item.name}</Text>
           <Text style={styles.leadContact}>{item.email} • {item.phone}</Text>
+          {item.source === 'channelPartner' && (
+            <View style={styles.cpBadge}>
+              <Ionicons name="people" size={12} color="#34C759" />
+              <Text style={styles.cpBadgeText}>CP: {item.channelPartnerName}</Text>
+            </View>
+          )}
         </View>
         <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) }]}>
           <Text style={styles.statusText}>{item.status}</Text>
@@ -251,16 +254,14 @@ const MyLeadsScreen = ({ navigation, route }) => {
         />
         <TouchableOpacity
           style={styles.filterButton}
-          onPress={() => {
+          onPress={async () => {
             const statuses = ['All', ...Object.values(LEAD_STATUS)];
-            Alert.alert(
-              'Filter by Status',
-              'Select a status',
-              statuses.map(status => ({
-                text: status,
-                onPress: () => setStatusFilter(status)
-              }))
-            );
+            const status = await select({
+              title: 'Filter by Status',
+              options: statuses,
+              value: statusFilter,
+            });
+            if (status != null) setStatusFilter(status);
           }}
         >
           <Ionicons name="filter" size={20} color="#007AFF" />
@@ -464,6 +465,22 @@ const styles = StyleSheet.create({
   leadContact: {
     fontSize: 14,
     color: '#666',
+  },
+  cpBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F8EE',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginTop: 4,
+    alignSelf: 'flex-start',
+  },
+  cpBadgeText: {
+    fontSize: 11,
+    color: '#34C759',
+    marginLeft: 4,
+    fontWeight: '600',
   },
   statusBadge: {
     paddingHorizontal: 12,

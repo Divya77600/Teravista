@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Helper function to check if user is Admin
+    function isAdmin() {
+      return isAuthenticated() && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Admin';
+    }
+    
+    // Helper function to check if user is Executive
+    function isExecutive() {
+      return isAuthenticated() && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Executive';
+    }
+    
+    // Helper function to check if user is Channel Partner
+    function isChannelPartner() {
+      return isAuthenticated() && 
+             exists(/databases/$(database)/documents/channelPartners/$(request.auth.uid));
+    }
+    
+    // Helper function to check if user is a Channel Partner by UID field
+    function isChannelPartnerByUID() {
+      return isAuthenticated() && 
+             exists(/databases/$(database)/documents/channelPartners/$(request.auth.uid));
+    }
+    
+    // Helper function to check if user owns the channel partner document
+    function isOwnChannelPartner(channelPartnerId) {
+      return isAuthenticated() && request.auth.uid == channelPartnerId;
+    }
+
+    // Meta collection - app config & counters (round-robin, Google Sheet sync)
+    match /meta/{docId} {
+      allow read: if isAuthenticated();
+      // Written when leads are created (round-robin counter) and when an admin
+      // configures Google Sheet auto-sync.
+      allow write: if isAdmin() || isExecutive();
+    }
+
+    // Attendance - one doc per executive per day (<uid>_<YYYY-MM-DD>).
+    // Executives write only their own record; any authenticated user (admin) reads.
+    match /attendance/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() &&
+        (request.resource.data.executiveId == request.auth.uid ||
+         (resource != null && resource.data.executiveId == request.auth.uid));
+    }
+
+    // Lead dedup index - leadIndex/{normalizedPhone}. Holds minimal data so a
+    // Channel Partner can check whether a phone already exists (getDoc by phone)
+    // without reading the full leads pipeline.
+    match /leadIndex/{phone} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated();
+    }
+
+    // Users collection - existing rules
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Leads collection - existing rules
+    match /leads/{leadId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (isAdmin() || isExecutive());
+    }
+
+    // Follow-ups collection - existing rules  
+    match /followUps/{followUpId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated();
+    }
+
+    // Channel Partners collection - NEW
+    match /channelPartners/{channelPartnerId} {
+      // Allow read for admins and the channel partner themselves
+      allow read: if isAdmin() || isOwnChannelPartner(channelPartnerId);
+      
+      // Allow creation for anyone (registration)
+      // Allow update for admins (approval/rejection) and the CP themselves (profile updates)
+      allow create: if isAuthenticated();
+      allow update: if isAdmin() || isOwnChannelPartner(channelPartnerId);
+      
+      // Only admins can delete
+      allow delete: if isAdmin();
+    }
+
+    // CP Leads collection - NEW
+    match /cpLeads/{leadId} {
+      // Allow read for admins, assigned executives, and the channel partner who submitted
+      allow read: if isAdmin() 
+                  || isExecutive() && resource.data.assignedTo == request.auth.uid
+                  || isChannelPartner() && resource.data.channelPartnerId == request.auth.uid;
+      
+      // Allow creation for authenticated channel partners
+      // CP leads are created WITHOUT assignment (assignedTo is null initially)
+      allow create: if isChannelPartner() 
+                   && request.resource.data.channelPartnerId == request.auth.uid
+                   && request.resource.data.assignedTo == null;
+      
+      // Allow update for admins (including assignment to executives)
+      // Assigned executives can only update lead status and follow-up info, not reassign
+      allow update: if isAdmin()
+                   || isExecutive() && resource.data.assignedTo == request.auth.uid
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['assignedTo', 'channelPartnerId']);
+      
+      // Only admins can delete
+      allow delete: if isAdmin();
+    }
+  }
+}
