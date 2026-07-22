@@ -183,6 +183,18 @@ const CPManagementScreen = ({ navigation }) => {
           <Ionicons name="call-outline" size={16} color="#666" />
           <Text style={styles.statText}>{item.phone}</Text>
         </View>
+        {!!item.reraNumber && (
+          <View style={styles.statItem}>
+            <Ionicons name="document-text-outline" size={16} color="#666" />
+            <Text style={styles.statText}>RERA: {item.reraNumber}</Text>
+          </View>
+        )}
+        {!!item.panNumber && (
+          <View style={styles.statItem}>
+            <Ionicons name="card-outline" size={16} color="#666" />
+            <Text style={styles.statText}>PAN: {item.panNumber}</Text>
+          </View>
+        )}
         <View style={styles.statItem}>
           <Ionicons name="calendar-outline" size={16} color="#666" />
           <Text style={styles.statText}>Joined: {formatDate(item.createdAt)}</Text>

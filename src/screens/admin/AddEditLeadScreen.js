@@ -86,7 +86,7 @@ const AddEditLeadScreen = ({ route, navigation }) => {
         if (await leadExistsByPhone(phone)) {
           await alert({
             title: 'Already Registered',
-            message: 'This Lead is already registered with Terra Vista.',
+            message: 'This Lead is already registered with Mj Realty.',
           });
           return;
         }

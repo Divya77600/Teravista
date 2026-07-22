@@ -120,23 +120,45 @@ const ReportsScreen = () => {
 
           <View style={styles.chartRow}>
             <View style={styles.chartLabel}>
-              <View style={[styles.chartDot, { backgroundColor: '#5856D6' }]} />
-              <Text style={styles.chartLabelText}>Contacted</Text>
+              <View style={[styles.chartDot, { backgroundColor: '#FF3B30' }]} />
+              <Text style={styles.chartLabelText}>Hot</Text>
             </View>
-            <Text style={styles.chartValue}>{stats.contacted}</Text>
+            <Text style={styles.chartValue}>{stats.hot}</Text>
             <View style={styles.chartBar}>
-              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.contacted / stats.total) * 100 : 0}%`, backgroundColor: '#5856D6' }]} />
+              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.hot / stats.total) * 100 : 0}%`, backgroundColor: '#FF3B30' }]} />
             </View>
           </View>
 
           <View style={styles.chartRow}>
             <View style={styles.chartLabel}>
               <View style={[styles.chartDot, { backgroundColor: '#FF9500' }]} />
-              <Text style={styles.chartLabelText}>Qualified</Text>
+              <Text style={styles.chartLabelText}>Warm</Text>
             </View>
-            <Text style={styles.chartValue}>{stats.qualified}</Text>
+            <Text style={styles.chartValue}>{stats.warm}</Text>
             <View style={styles.chartBar}>
-              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.qualified / stats.total) * 100 : 0}%`, backgroundColor: '#FF9500' }]} />
+              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.warm / stats.total) * 100 : 0}%`, backgroundColor: '#FF9500' }]} />
+            </View>
+          </View>
+
+          <View style={styles.chartRow}>
+            <View style={styles.chartLabel}>
+              <View style={[styles.chartDot, { backgroundColor: '#5AC8FA' }]} />
+              <Text style={styles.chartLabelText}>Cold</Text>
+            </View>
+            <Text style={styles.chartValue}>{stats.cold}</Text>
+            <View style={styles.chartBar}>
+              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.cold / stats.total) * 100 : 0}%`, backgroundColor: '#5AC8FA' }]} />
+            </View>
+          </View>
+
+          <View style={styles.chartRow}>
+            <View style={styles.chartLabel}>
+              <View style={[styles.chartDot, { backgroundColor: '#5856D6' }]} />
+              <Text style={styles.chartLabelText}>RNR</Text>
+            </View>
+            <Text style={styles.chartValue}>{stats.rnr}</Text>
+            <View style={styles.chartBar}>
+              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.rnr / stats.total) * 100 : 0}%`, backgroundColor: '#5856D6' }]} />
             </View>
           </View>
 
@@ -145,9 +167,9 @@ const ReportsScreen = () => {
               <View style={[styles.chartDot, { backgroundColor: '#FF2D55' }]} />
               <Text style={styles.chartLabelText}>Site Visit</Text>
             </View>
-            <Text style={styles.chartValue}>{stats.proposal}</Text>
+            <Text style={styles.chartValue}>{stats.siteVisit}</Text>
             <View style={styles.chartBar}>
-              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.proposal / stats.total) * 100 : 0}%`, backgroundColor: '#FF2D55' }]} />
+              <View style={[styles.chartBarFill, { width: `${stats.total > 0 ? (stats.siteVisit / stats.total) * 100 : 0}%`, backgroundColor: '#FF2D55' }]} />
             </View>
           </View>
 
@@ -185,10 +207,10 @@ const ReportsScreen = () => {
           </View>
           <View style={styles.metricContent}>
             <Text style={styles.metricText}>
-              {stats.new} → {stats.contacted} → {stats.qualified} → {stats.proposal} → {stats.won}
+              {stats.new} → {stats.hot} → {stats.warm} → {stats.siteVisit} → {stats.won}
             </Text>
             <Text style={styles.metricSubtext}>
-              New → Contacted → Qualified → Site Visit → Won
+              New → Hot → Warm → Site Visit → Won
             </Text>
           </View>
         </View>
@@ -246,7 +268,7 @@ const ReportsScreen = () => {
         <View style={styles.recommendationCard}>
           <Ionicons name="checkmark-circle" size={20} color="#34C759" />
           <Text style={styles.recommendationText}>
-            {stats.new > stats.qualified 
+            {stats.new > stats.hot
               ? 'Many leads are in "New" status. Encourage executives to make initial contacts.'
               : 'Lead progression looks balanced.'}
           </Text>

@@ -26,7 +26,9 @@ const AddFollowUpScreen = ({ route, navigation }) => {
 
     setLoading(true);
     try {
-      await addFollowUp(leadId, formData);
+      // CP leads live in the `cpLeads` collection, direct leads in `leads`.
+      const collectionName = leadData?.source === 'channelPartner' ? 'cpLeads' : 'leads';
+      await addFollowUp(leadId, formData, collectionName);
       Alert.alert('Success', 'Follow-up added successfully');
       navigation.goBack();
     } catch (error) {

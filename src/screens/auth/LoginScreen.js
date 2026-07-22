@@ -48,7 +48,7 @@ const LoginScreen = ({ navigation }) => {
       />
       <View style={styles.overlay}>
         <View style={styles.header}>
-          <Text style={styles.title}>Terra Vista</Text>
+          <Text style={styles.title}>Mj Realty</Text>
           <Text style={styles.subtitle}>Lead Management CRM</Text>
         </View>
 
@@ -81,8 +81,8 @@ const LoginScreen = ({ navigation }) => {
             )}
           </TouchableOpacity>
 
-          {/* Register option disabled for now — Admin/Executive accounts are
-              created by an admin, not via self-registration.
+          {/* Register option disabled — Admin/Executive accounts are created by
+              an admin, not via self-registration.
           <TouchableOpacity
             style={styles.linkButton}
             onPress={() => navigation.navigate('Register')}

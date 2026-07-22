@@ -23,9 +23,11 @@ const MyPerformanceScreen = () => {
       const performanceStats = {
         total: leadsData.length,
         new: leadsData.filter(l => l.status === LEAD_STATUS.NEW).length,
-        contacted: leadsData.filter(l => l.status === LEAD_STATUS.CONTACTED).length,
-        qualified: leadsData.filter(l => l.status === LEAD_STATUS.QUALIFIED).length,
-        proposal: leadsData.filter(l => l.status === LEAD_STATUS.PROPOSAL).length,
+        hot: leadsData.filter(l => l.status === LEAD_STATUS.HOT).length,
+        cold: leadsData.filter(l => l.status === LEAD_STATUS.COLD).length,
+        warm: leadsData.filter(l => l.status === LEAD_STATUS.WARM).length,
+        siteVisit: leadsData.filter(l => l.status === LEAD_STATUS.SITE_VISIT).length,
+        rnr: leadsData.filter(l => l.status === LEAD_STATUS.RNR).length,
         won: leadsData.filter(l => l.status === LEAD_STATUS.WON).length,
         lost: leadsData.filter(l => l.status === LEAD_STATUS.LOST).length,
         conversionRate: leadsData.length > 0 
@@ -119,30 +121,60 @@ const MyPerformanceScreen = () => {
 
         <View style={styles.progressBarContainer}>
           <View style={styles.progressBarLabel}>
-            <Text style={styles.progressBarLabelText}>Contacted</Text>
-            <Text style={styles.progressBarLabelValue}>{stats?.contacted || 0}</Text>
+            <Text style={styles.progressBarLabelText}>Hot</Text>
+            <Text style={styles.progressBarLabelValue}>{stats?.hot || 0}</Text>
           </View>
           <View style={styles.progressBar}>
-            <View 
+            <View
               style={[
-                styles.progressBarFill, 
-                { width: `${stats?.total > 0 ? (stats.contacted / stats.total) * 100 : 0}%`, backgroundColor: '#5856D6' }
-              ]} 
+                styles.progressBarFill,
+                { width: `${stats?.total > 0 ? (stats.hot / stats.total) * 100 : 0}%`, backgroundColor: '#FF3B30' }
+              ]}
             />
           </View>
         </View>
 
         <View style={styles.progressBarContainer}>
           <View style={styles.progressBarLabel}>
-            <Text style={styles.progressBarLabelText}>Qualified</Text>
-            <Text style={styles.progressBarLabelValue}>{stats?.qualified || 0}</Text>
+            <Text style={styles.progressBarLabelText}>Warm</Text>
+            <Text style={styles.progressBarLabelValue}>{stats?.warm || 0}</Text>
           </View>
           <View style={styles.progressBar}>
-            <View 
+            <View
               style={[
-                styles.progressBarFill, 
-                { width: `${stats?.total > 0 ? (stats.qualified / stats.total) * 100 : 0}%`, backgroundColor: '#FF9500' }
-              ]} 
+                styles.progressBarFill,
+                { width: `${stats?.total > 0 ? (stats.warm / stats.total) * 100 : 0}%`, backgroundColor: '#FF9500' }
+              ]}
+            />
+          </View>
+        </View>
+
+        <View style={styles.progressBarContainer}>
+          <View style={styles.progressBarLabel}>
+            <Text style={styles.progressBarLabelText}>Cold</Text>
+            <Text style={styles.progressBarLabelValue}>{stats?.cold || 0}</Text>
+          </View>
+          <View style={styles.progressBar}>
+            <View
+              style={[
+                styles.progressBarFill,
+                { width: `${stats?.total > 0 ? (stats.cold / stats.total) * 100 : 0}%`, backgroundColor: '#5AC8FA' }
+              ]}
+            />
+          </View>
+        </View>
+
+        <View style={styles.progressBarContainer}>
+          <View style={styles.progressBarLabel}>
+            <Text style={styles.progressBarLabelText}>RNR</Text>
+            <Text style={styles.progressBarLabelValue}>{stats?.rnr || 0}</Text>
+          </View>
+          <View style={styles.progressBar}>
+            <View
+              style={[
+                styles.progressBarFill,
+                { width: `${stats?.total > 0 ? (stats.rnr / stats.total) * 100 : 0}%`, backgroundColor: '#5856D6' }
+              ]}
             />
           </View>
         </View>
@@ -150,14 +182,14 @@ const MyPerformanceScreen = () => {
         <View style={styles.progressBarContainer}>
           <View style={styles.progressBarLabel}>
             <Text style={styles.progressBarLabelText}>Site Visit</Text>
-            <Text style={styles.progressBarLabelValue}>{stats?.proposal || 0}</Text>
+            <Text style={styles.progressBarLabelValue}>{stats?.siteVisit || 0}</Text>
           </View>
           <View style={styles.progressBar}>
-            <View 
+            <View
               style={[
-                styles.progressBarFill, 
-                { width: `${stats?.total > 0 ? (stats.proposal / stats.total) * 100 : 0}%`, backgroundColor: '#FF2D55' }
-              ]} 
+                styles.progressBarFill,
+                { width: `${stats?.total > 0 ? (stats.siteVisit / stats.total) * 100 : 0}%`, backgroundColor: '#FF2D55' }
+              ]}
             />
           </View>
         </View>

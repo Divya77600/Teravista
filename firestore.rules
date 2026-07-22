@@ -73,6 +73,13 @@ service cloud.firestore {
       allow write: if isAuthenticated() && (isAdmin() || isExecutive());
     }
 
+    // Villas collection - project inventory (villa-1..villa-86). Any authenticated
+    // user can read; Admins and Executives can edit villa details.
+    match /villas/{villaId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (isAdmin() || isExecutive());
+    }
+
     // Follow-ups collection - existing rules  
     match /followUps/{followUpId} {
       allow read: if isAuthenticated();

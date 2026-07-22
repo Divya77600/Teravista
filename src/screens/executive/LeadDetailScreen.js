@@ -5,7 +5,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
 import { getLead, updateLead, getCPLead, updateCPLead } from '../../services/firestoreService';
-import { LEAD_STATUS } from '../../constants/constants';
+import { LEAD_STATUS, getLeadStatusColor } from '../../constants/constants';
 
 const LeadDetailScreen = ({ route, navigation }) => {
   const { leadId, leadData } = route.params;
@@ -27,11 +27,14 @@ const LeadDetailScreen = ({ route, navigation }) => {
       // Try to load as regular lead first
       const regularLead = await getLead(leadId);
       if (regularLead) {
-        setLead({ ...regularLead, source: 'direct' });
+        // `source` is the discriminator ('direct' vs 'channelPartner') that decides
+        // which collection to update; `leadSource` holds the marketing source shown
+        // in the UI. Keep them separate so neither clobbers the other.
+        setLead({ ...regularLead, source: 'direct', leadSource: regularLead.source });
         setLoading(false);
         return;
       }
-      
+
       // If not found, try as CP lead
       const cpLead = await getCPLead(leadId);
       if (cpLead) {
@@ -44,7 +47,7 @@ const LeadDetailScreen = ({ route, navigation }) => {
           phone: cpLead.leadPhone,
           villaType: cpLead.projectInterest,
           budget: cpLead.budget,
-          source: cpLead.leadSource
+          leadSource: cpLead.leadSource,
         });
       }
     } catch (error) {
@@ -121,17 +124,7 @@ const LeadDetailScreen = ({ route, navigation }) => {
     return d ? d.toLocaleDateString() : 'N/A';
   };
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case LEAD_STATUS.NEW: return '#007AFF';
-      case LEAD_STATUS.CONTACTED: return '#5856D6';
-      case LEAD_STATUS.QUALIFIED: return '#FF9500';
-      case LEAD_STATUS.PROPOSAL: return '#FF2D55';
-      case LEAD_STATUS.WON: return '#34C759';
-      case LEAD_STATUS.LOST: return '#FF3B30';
-      default: return '#999';
-    }
-  };
+  const getStatusColor = getLeadStatusColor;
 
   if (loading) {
     return (
@@ -211,7 +204,7 @@ const LeadDetailScreen = ({ route, navigation }) => {
         </View>
         <View style={styles.infoRow}>
           <Ionicons name="information-circle" size={20} color="#FF9500" />
-          <Text style={styles.infoText}>Source: {lead.source || 'Not specified'}</Text>
+          <Text style={styles.infoText}>Source: {lead.leadSource || 'Not specified'}</Text>
         </View>
       </View>
 

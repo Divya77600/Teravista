@@ -1,10 +1,11 @@
-// Executive attendance via geolocation.
-// A check-in is recorded the first time an executive is active for the day AND
-// within the office geofence. Check-out is recorded on logout. Login itself is
-// never blocked by location — these are silent, best-effort side effects.
+// Executive attendance via a manual Check-In / Check-Out button on the dashboard.
+// Each in/out is recorded only when the executive is within the office geofence
+// (OFFICE_LOCATION.radiusM). Executives may check in/out any number of times per
+// day; every recorded event is appended to today's `sessions` array, and the
+// latest login/logout times are mirrored to top-level fields for the admin view.
 
 import * as Location from 'expo-location';
-import { doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, getDocs, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, arrayUnion, collection, query, where, orderBy, getDocs, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { db } from '../../firebaseConfig';
 import { OFFICE_LOCATION } from '../constants/constants';
 
@@ -28,31 +29,57 @@ const distanceMeters = (lat1, lng1, lat2, lng2) => {
 
 const attendanceRef = (uid, date) => doc(db, 'attendance', `${uid}_${date}`);
 
-// Record the executive's first in-range check-in for today. No-op if already
-// checked in, if permission is denied, or if out of range. Never throws.
+// Resolve the device's current position and its distance to the office.
+// Returns { ok: true, latitude, longitude, dist } when in range, otherwise
+// { ok: false, status, distance? } with a reason the UI can surface.
+const resolveInRangeLocation = async () => {
+  const perm = await Location.requestForegroundPermissionsAsync();
+  if (perm.status !== 'granted') return { ok: false, status: 'no-permission' };
+
+  const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+  const { latitude, longitude } = pos.coords;
+  const dist = distanceMeters(latitude, longitude, OFFICE_LOCATION.lat, OFFICE_LOCATION.lng);
+
+  if (dist > OFFICE_LOCATION.radiusM) {
+    return { ok: false, status: 'out-of-range', distance: dist };
+  }
+  return { ok: true, latitude, longitude, dist };
+};
+
+// Today's attendance state for the dashboard button.
+// Returns { checkedIn, loginTime, logoutTime } — checkedIn drives the label.
+export const getTodayAttendance = async (uid) => {
+  try {
+    if (!uid) return { checkedIn: false };
+    const snap = await getDoc(attendanceRef(uid, localDateStr()));
+    if (!snap.exists()) return { checkedIn: false };
+    const data = snap.data();
+    return {
+      checkedIn: !!data.checkedIn,
+      loginTime: data.loginTime || null,
+      logoutTime: data.logoutTime || null,
+    };
+  } catch (e) {
+    console.log('getTodayAttendance failed:', e?.message);
+    return { checkedIn: false };
+  }
+};
+
+// Manual check-in. Records the time only when in range. Never throws.
+// Returns { status: 'checked-in' | 'out-of-range' | 'no-permission' | 'error', distance? }.
 export const recordCheckIn = async (executive) => {
   try {
     const uid = executive?.uid;
     if (!uid) return { status: 'skipped' };
 
+    const loc = await resolveInRangeLocation();
+    if (!loc.ok) return { status: loc.status, distance: loc.distance };
+
     const date = localDateStr();
     const ref = attendanceRef(uid, date);
-
-    // Already checked in today → don't ask for location again.
-    const existing = await getDoc(ref);
-    if (existing.exists()) return { status: 'already' };
-
-    const perm = await Location.requestForegroundPermissionsAsync();
-    if (perm.status !== 'granted') return { status: 'no-permission' };
-
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    const { latitude, longitude } = pos.coords;
-    const dist = distanceMeters(latitude, longitude, OFFICE_LOCATION.lat, OFFICE_LOCATION.lng);
-
-    if (dist > OFFICE_LOCATION.radiusM) {
-      console.log('Attendance: out of range (', Math.round(dist), 'm) — not recording');
-      return { status: 'out-of-range', distance: dist };
-    }
+    // Client timestamp for the session entry (serverTimestamp() is not allowed
+    // inside arrayUnion); loginTime top-level still uses the server clock.
+    const at = Timestamp.now();
 
     await setDoc(
       ref,
@@ -60,33 +87,69 @@ export const recordCheckIn = async (executive) => {
         executiveId: uid,
         executiveName: executive.name || '',
         date,
+        checkedIn: true,
         loginTime: serverTimestamp(),
-        loginLat: latitude,
-        loginLng: longitude,
-        loginDistanceM: Math.round(dist),
+        loginLat: loc.latitude,
+        loginLng: loc.longitude,
+        loginDistanceM: Math.round(loc.dist),
         createdAt: serverTimestamp(),
+        sessions: arrayUnion({
+          type: 'in',
+          at,
+          lat: loc.latitude,
+          lng: loc.longitude,
+          distanceM: Math.round(loc.dist),
+        }),
       },
       { merge: true }
     );
     console.log('Attendance: checked in for', date);
     return { status: 'checked-in' };
   } catch (e) {
-    console.log('recordCheckIn skipped:', e?.message);
+    console.log('recordCheckIn failed:', e?.message);
     return { status: 'error' };
   }
 };
 
-// Record logout time on today's record (only if the executive checked in today).
-export const recordCheckOut = async (uid) => {
+// Manual check-out. Records the time only when in range. Never throws.
+// Returns { status: 'checked-out' | 'out-of-range' | 'no-permission' | 'error', distance? }.
+export const recordCheckOut = async (executive) => {
   try {
-    if (!uid) return;
-    const ref = attendanceRef(uid, localDateStr());
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return; // never checked in today → nothing to close out
-    await updateDoc(ref, { logoutTime: serverTimestamp() });
-    console.log('Attendance: checked out');
+    const uid = typeof executive === 'string' ? executive : executive?.uid;
+    if (!uid) return { status: 'skipped' };
+
+    const loc = await resolveInRangeLocation();
+    if (!loc.ok) return { status: loc.status, distance: loc.distance };
+
+    const date = localDateStr();
+    const ref = attendanceRef(uid, date);
+    const at = Timestamp.now();
+
+    await setDoc(
+      ref,
+      {
+        executiveId: uid,
+        date,
+        checkedIn: false,
+        logoutTime: serverTimestamp(),
+        logoutLat: loc.latitude,
+        logoutLng: loc.longitude,
+        logoutDistanceM: Math.round(loc.dist),
+        sessions: arrayUnion({
+          type: 'out',
+          at,
+          lat: loc.latitude,
+          lng: loc.longitude,
+          distanceM: Math.round(loc.dist),
+        }),
+      },
+      { merge: true }
+    );
+    console.log('Attendance: checked out for', date);
+    return { status: 'checked-out' };
   } catch (e) {
-    console.log('recordCheckOut skipped:', e?.message);
+    console.log('recordCheckOut failed:', e?.message);
+    return { status: 'error' };
   }
 };
 

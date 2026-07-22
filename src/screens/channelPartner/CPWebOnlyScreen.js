@@ -26,7 +26,7 @@ const CPWebOnlyScreen = () => {
       <Text style={styles.title}>Web Portal Only</Text>
       <Text style={styles.message}>
         Channel Partner accounts can only be used on the web portal. Please open
-        the Terra Vista web app in your browser to manage your leads.
+        the Mj Realty web app in your browser to manage your leads.
       </Text>
 
       <TouchableOpacity style={styles.button} onPress={handleLogout} disabled={loggingOut}>

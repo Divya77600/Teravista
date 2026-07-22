@@ -40,7 +40,7 @@ const CPLeadSubmissionScreen = ({ navigation }) => {
       if (await leadExistsByPhone(leadPhone)) {
         await alert({
           title: 'Already Registered',
-          message: 'This Lead is already registered with Terra Vista.',
+          message: 'This Lead is already registered with Mj Realty.',
         });
         return;
       }

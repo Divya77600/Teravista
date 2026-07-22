@@ -117,13 +117,13 @@ const CPDashboardScreen = ({ navigation }) => {
           <Ionicons name="call-outline" size={16} color="#666" />
           <Text style={styles.detailText}>{item.leadPhone}</Text>
         </View>
-        {item.leadEmail && (
+        {!!item.leadEmail && (
           <View style={styles.detailRow}>
             <Ionicons name="mail-outline" size={16} color="#666" />
             <Text style={styles.detailText}>{item.leadEmail}</Text>
           </View>
         )}
-        {item.projectInterest && (
+        {!!item.projectInterest && (
           <View style={styles.detailRow}>
             <Ionicons name="home-outline" size={16} color="#666" />
             <Text style={styles.detailText}>{item.projectInterest}</Text>
@@ -133,7 +133,7 @@ const CPDashboardScreen = ({ navigation }) => {
           <Ionicons name="calendar-outline" size={16} color="#666" />
           <Text style={styles.detailText}>{formatDate(item.createdAt)}</Text>
         </View>
-        {item.assignedTo && (
+        {!!item.assignedTo && (
           <View style={styles.detailRow}>
             <Ionicons name="person-outline" size={16} color="#007AFF" />
             <Text style={[styles.detailText, styles.assignedText]}>Assigned to Executive</Text>

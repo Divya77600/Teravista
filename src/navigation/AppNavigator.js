@@ -35,6 +35,10 @@ import LeadDetailScreen from '../screens/executive/LeadDetailScreen';
 import AddFollowUpScreen from '../screens/executive/AddFollowUpScreen';
 import MyPerformanceScreen from '../screens/executive/MyPerformanceScreen';
 
+// Shared Screens
+import AllVillasScreen from '../screens/shared/AllVillasScreen';
+import PaymentScheduleScreen from '../screens/shared/PaymentScheduleScreen';
+
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
@@ -47,6 +51,8 @@ const AdminTabs = () => (
           iconName = focused ? 'home' : 'home-outline';
         } else if (route.name === 'Leads') {
           iconName = focused ? 'people' : 'people-outline';
+        } else if (route.name === 'Villas') {
+          iconName = focused ? 'business' : 'business-outline';
         } else if (route.name === 'Performance') {
           iconName = focused ? 'trending-up' : 'trending-up-outline';
         }
@@ -59,6 +65,7 @@ const AdminTabs = () => (
   >
     <Tab.Screen name="Dashboard" component={AdminDashboard} />
     <Tab.Screen name="Leads" component={LeadManagementScreen} />
+    <Tab.Screen name="Villas" component={AllVillasScreen} />
     <Tab.Screen name="Performance" component={ExecutivePerformanceScreen} />
   </Tab.Navigator>
 );
@@ -72,6 +79,8 @@ const ExecutiveTabs = () => (
           iconName = focused ? 'home' : 'home-outline';
         } else if (route.name === 'My Leads') {
           iconName = focused ? 'list' : 'list-outline';
+        } else if (route.name === 'Villas') {
+          iconName = focused ? 'business' : 'business-outline';
         } else if (route.name === 'Performance') {
           iconName = focused ? 'trending-up' : 'trending-up-outline';
         }
@@ -84,6 +93,7 @@ const ExecutiveTabs = () => (
   >
     <Tab.Screen name="Dashboard" component={ExecutiveDashboard} />
     <Tab.Screen name="My Leads" component={MyLeadsScreen} />
+    <Tab.Screen name="Villas" component={AllVillasScreen} />
     <Tab.Screen name="Performance" component={MyPerformanceScreen} />
   </Tab.Navigator>
 );
@@ -202,6 +212,11 @@ const AppNavigator = () => {
               options={{ headerShown: false }}
             />
             <Stack.Screen
+              name="PaymentSchedule"
+              component={PaymentScheduleScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
               name="AddEditLead"
               component={AddEditLeadScreen}
               options={{ title: 'Manage Lead' }}
@@ -244,6 +259,11 @@ const AppNavigator = () => {
             <Stack.Screen
               name="FilteredLeads"
               component={MyLeadsScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="PaymentSchedule"
+              component={PaymentScheduleScreen}
               options={{ headerShown: false }}
             />
             <Stack.Screen

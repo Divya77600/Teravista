@@ -1,11 +1,28 @@
 export const LEAD_STATUS = {
   NEW: 'New',
-  CONTACTED: 'Contacted',
-  QUALIFIED: 'Qualified',
-  PROPOSAL: 'Site Visit',
+  HOT: 'Hot',
+  COLD: 'Cold',
+  WARM: 'Warm',
+  SITE_VISIT: 'Site Visit',
   WON: 'Won',
-  LOST: 'Lost'
+  LOST: 'Lost',
+  RNR: 'RNR',
 };
+
+// Single source of truth for status colors, used by every screen that renders a
+// status badge/dot so the palette stays consistent.
+export const LEAD_STATUS_COLORS = {
+  [LEAD_STATUS.NEW]: '#007AFF',
+  [LEAD_STATUS.HOT]: '#FF3B30',
+  [LEAD_STATUS.WARM]: '#FF9500',
+  [LEAD_STATUS.COLD]: '#5AC8FA',
+  [LEAD_STATUS.SITE_VISIT]: '#FF2D55',
+  [LEAD_STATUS.WON]: '#34C759',
+  [LEAD_STATUS.LOST]: '#8E8E93',
+  [LEAD_STATUS.RNR]: '#5856D6',
+};
+
+export const getLeadStatusColor = (status) => LEAD_STATUS_COLORS[status] || '#999';
 
 export const USER_ROLES = {
   ADMIN: 'Admin',
@@ -15,9 +32,9 @@ export const USER_ROLES = {
 // Office geofence for executive attendance. A check-in is recorded only when the
 // executive is within `radiusM` metres of this point.
 export const OFFICE_LOCATION = {
-  lat: 12.8225,
-  lng: 77.6278,
-  radiusM: 1000,
+  lat: 12.8151788,
+  lng: 77.6231487,
+  radiusM: 2500,
 };
 
 export const FOLLOW_UP_TYPES = {
@@ -32,6 +49,12 @@ export const VILLA_TYPES = {
   SOUTH_FACING: 'South Facing',
   NORTH_FACING: 'North Facing'
 };
+
+// Facing directions for the All Villas inventory (Villa 1..86).
+export const VILLA_FACING = ['North', 'South', 'East', 'West'];
+
+// Total number of villas in the project inventory.
+export const VILLA_COUNT = 86;
 
 export const BUDGET_RANGES = [
   '50L - 1Cr',

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
 import { subscribeToAssignedLeads } from '../../services/firestoreService';
-import { LEAD_STATUS } from '../../constants/constants';
+import { LEAD_STATUS, getLeadStatusColor } from '../../constants/constants';
 import { exportLeadsToCsv } from '../../utils/exportLeads';
 
 const PAGE_SIZE = 10;
@@ -96,15 +96,7 @@ const MyLeadsScreen = ({ navigation, route }) => {
   };
 
   const getStatusColor = (status) => {
-    switch (status) {
-      case LEAD_STATUS.NEW: return '#007AFF';
-      case LEAD_STATUS.CONTACTED: return '#5856D6';
-      case LEAD_STATUS.QUALIFIED: return '#FF9500';
-      case LEAD_STATUS.PROPOSAL: return '#FF2D55';
-      case LEAD_STATUS.WON: return '#34C759';
-      case LEAD_STATUS.LOST: return '#FF3B30';
-      default: return '#999';
-    }
+    return getLeadStatusColor(status);
   };
 
   const renderLeadItem = ({ item }) => (
@@ -139,11 +131,15 @@ const MyLeadsScreen = ({ navigation, route }) => {
         </View>
       </View>
 
-      {item.nextFollowUp && (
+      {!!item.nextFollowUp && (
         <View style={styles.followUpInfo}>
-          <Ionicons name="calendar" size={14} color="#FF9500" />
+          <Ionicons
+            name={item.status === 'Site Visit' ? 'location' : 'calendar'}
+            size={14}
+            color={item.status === 'Site Visit' ? '#FF2D55' : '#FF9500'}
+          />
           <Text style={styles.followUpText}>
-            Next Follow-up: {new Date(item.nextFollowUp).toLocaleDateString()}
+            {item.status === 'Site Visit' ? 'Visit Date' : 'Next Follow-up'}: {new Date(item.nextFollowUp).toLocaleDateString()}
           </Text>
         </View>
       )}

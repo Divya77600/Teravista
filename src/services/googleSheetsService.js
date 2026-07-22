@@ -101,10 +101,24 @@ export const normalizePhone = (v) => {
 const detectHeaderMapping = (header) => {
   const map = { name: null, phone: null, email: null };
   header.forEach((raw, idx) => {
-    const h = (raw || '').toLowerCase().replace(/[^a-z]/g, '');
-    if (map.email === null && /(email|emailid|mail)/.test(h)) map.email = idx;
-    else if (map.phone === null && /(phone|mobile|contact|whatsapp|cell|number|mob|tel)/.test(h)) map.phone = idx;
-    else if (map.name === null && /(name|customer|client|person|fullname|lead)/.test(h)) map.name = idx;
+    const h = (raw || '').toLowerCase().replace(/\s+/g, ''); // Keep underscores for exact matching
+    // Prioritize exact Meta Ads column names first
+    if (map.name === null && h === 'full_name') map.name = idx;
+    else if (map.phone === null && h === 'phone_number') map.phone = idx;
+    else if (map.email === null && h === 'email') map.email = idx;
+    // Fallback to keyword matching (remove underscores for pattern matching)
+    else {
+      const hNorm = h.replace(/_/g, '');
+      if (map.email === null && /(email|emailid|mail|e-mail)/.test(hNorm)) map.email = idx;
+      else if (map.phone === null && /(phone|mobile|contact|whatsapp|cell|number|mob|tel|p:)/.test(hNorm)) map.phone = idx;
+      else if (map.name === null && /(name|customer|client|person|fullname|first_name|last_name)/.test(hNorm)) {
+        // Skip generic words and Meta-specific columns that aren't actual name columns
+        // Specifically blacklist ad_name, ad_id, adset_name, etc.
+        if (!/^(video|image|text|link|url|type|status|campaign|ad|creative|form|field|value|data|info|detail|description|note|comment|message|content|body|subject|title|heading|label|tag|category|group|class|type|kind|sort|order|rank|score|rating|count|number|amount|price|cost|value|date|time|period|duration|frequency|interval|range|limit|quota|budget|spend|cost|revenue|profit|margin|rate|ratio|percent|percentage|growth|change|difference|variance|deviation|average|mean|median|mode|sum|total|count|min|max|range|std|stddev|variance|skew|kurtosis|correlation|covariance|regression|trend|forecast|projection|prediction|estimate|target|goal|objective|metric|kpi|indicator|measure|dimension|attribute|property|characteristic|feature|aspect|element|component|part|segment|section|portion|piece|unit|item|entity|object|thing|instance|example|sample|case|scenario|situation|context|environment|setting|condition|state|status|phase|stage|step|level|degree|extent|scope|scale|size|volume|capacity|quantity|amount|number|count|total|sum|aggregate|combined|overall|total|net|gross|final|last|first|beginning|start|end|finish|complete|done|ready|pending|active|inactive|disabled|enabled|on|off|true|false|yes|no|ok|error|fail|success|warning|info|debug|trace|log|audit|record|history|event|action|activity|operation|process|workflow|task|job|function|method|procedure|routine|algorithm|logic|rule|policy|standard|guideline|requirement|specification|document|file|report|dashboard|chart|graph|table|list|array|collection|set|group|cluster|batch|bundle|package|archive|folder|directory|path|route|url|link|reference|pointer|handle|identifier|key|id|code|token|secret|password|credential|certificate|key|signature|hash|checksum|digest|fingerprint|uuid|guid|oid|sid|pid|tid|uid|aid|bid|cid|did|eid|fid|gid|hid|iid|jid|kid|lid|mid|nid|oid|pid|qid|rid|sid|tid|uid|vid|wid|xid|yid|zid|adname|adid|adsetname|adsetid|campaignname|campaignid|formname|formid|createdtime|isorganic|platform|areyou|whatis|whenare|wouldyou|rm|feedback|leadstatus|zipcode|city|id)$/.test(hNorm)) {
+          map.name = idx;
+        }
+      }
+    }
   });
   return map;
 };
@@ -128,15 +142,24 @@ const detectContentMapping = (dataRows) => {
   const scores = [];
   for (let c = 0; c < colCount; c++) {
     let email = 0, phone = 0, text = 0, total = 0;
+    let genericWords = 0;
     for (const r of dataRows) {
       const v = r[c];
       if (!v) continue;
       total++;
+      const vStr = String(v).toLowerCase();
       if (looksLikeEmail(v)) email++;
       else if (looksLikePhone(v)) phone++;
-      else if (/[a-zA-Z]/.test(v)) text++;
+      else if (/[a-zA-Z]/.test(vStr)) {
+        // Check for generic words that shouldn't be names
+        if (/^(video|image|text|link|url|type|status|campaign|ad|creative|form|field|value|data|info|detail|description|note|comment|message|content|body|subject|title|heading|label|tag|category|group|class|kind|sort|order|rank|score|rating|count|number|amount|price|cost|date|time|period|duration|frequency|interval|range|limit|quota|budget|spend|revenue|profit|margin|rate|ratio|percent|percentage|growth|change|difference|variance|deviation|average|mean|median|mode|sum|total|min|max|range|std|stddev|variance|skew|kurtosis|correlation|covariance|regression|trend|forecast|projection|prediction|estimate|target|goal|objective|metric|kpi|indicator|measure|dimension|attribute|property|characteristic|feature|aspect|element|component|part|segment|section|portion|piece|unit|item|entity|object|thing|instance|example|sample|case|scenario|situation|context|environment|setting|condition|state|phase|stage|step|level|degree|extent|scope|scale|size|volume|capacity|quantity|amount|true|false|yes|no|ok|error|fail|success|warning|info|debug|trace|log|audit|record|history|event|action|activity|operation|process|workflow|task|job|function|method|procedure|routine|algorithm|logic|rule|policy|standard|guideline|requirement|specification|document|file|report|dashboard|chart|graph|table|list|array|collection|set|group|cluster|batch|bundle|package|archive|folder|directory|path|route|url|link|reference|pointer|handle|identifier|key|id|code|token|secret|password|credential|certificate|key|signature|hash|checksum|digest|fingerprint|uuid|guid|oid|sid|pid|tid|uid|aid|bid|cid|did|eid|fid|gid|hid|iid|jid|kid|lid|mid|nid|oid|pid|qid|rid|sid|tid|uid|vid|wid|xid|yid|zid)$/.test(vStr.replace(/[^a-z]/g, ''))) {
+          genericWords++;
+        } else {
+          text++;
+        }
+      }
     }
-    scores.push({ c, email, phone, text, total });
+    scores.push({ c, email, phone, text, total, genericWords });
   }
 
   const ratio = (n, s) => (s.total ? n / s.total : 0);
@@ -150,9 +173,14 @@ const detectContentMapping = (dataRows) => {
     .sort((a, b) => ratio(b.phone, b) - ratio(a.phone, a))[0];
   if (phoneCol && phoneCol.phone > 0) map.phone = phoneCol.c;
 
+  // For name, prefer columns with high text ratio but low generic word ratio
   const nameCol = [...withData]
-    .filter(s => s.c !== map.email && s.c !== map.phone)
-    .sort((a, b) => ratio(b.text, b) - ratio(a.text, a))[0];
+    .filter(s => s.c !== map.email && s.c !== map.phone && s.genericWords < s.text)
+    .sort((a, b) => {
+      const aRatio = ratio(a.text, a) - (a.genericWords / a.total);
+      const bRatio = ratio(b.text, b) - (b.genericWords / b.total);
+      return bRatio - aRatio;
+    })[0];
   if (nameCol && nameCol.text > 0) map.name = nameCol.c;
 
   return map;

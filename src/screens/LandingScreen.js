@@ -10,7 +10,7 @@ const LandingScreen = ({ navigation }) => {
       <StatusBar barStyle="dark-content" />
       <View style={[styles.content, isWeb && styles.webContent]}>
         <View style={styles.header}>
-          <Text style={styles.title}>Terra Vista</Text>
+          <Text style={styles.title}>Mj Realty</Text>
           <Text style={styles.subtitle}>Real Estate CRM</Text>
         </View>
 
@@ -35,7 +35,7 @@ const LandingScreen = ({ navigation }) => {
         </View>
 
         <View style={styles.footer}>
-          <Text style={styles.footerText}>© 2024 Terra Vista CRM</Text>
+          <Text style={styles.footerText}>© 2024 Mj Realty CRM</Text>
         </View>
       </View>
     </View>

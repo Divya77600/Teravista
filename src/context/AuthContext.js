@@ -4,7 +4,6 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, setDoc, deleteDoc, query, collection, getDocs, where } from 'firebase/firestore';
 import { registerAndSavePushToken } from '../services/notifications';
 import { migrateLegacyUserDocs } from '../services/firestoreService';
-import { recordCheckOut } from '../services/attendanceService';
 
 // Guarantee a canonical users/{uid} document exists. The Firestore security
 // rules resolve isAdmin()/isExecutive() via get(users/{request.auth.uid}), so
@@ -187,11 +186,8 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     try {
       console.log('Starting logout process...');
-      // Record attendance check-out for executives BEFORE signing out (the
-      // Firestore write needs the user to still be authenticated). Best-effort.
-      if (userRole === 'Executive' && user?.uid) {
-        await recordCheckOut(user.uid).catch(() => {});
-      }
+      // Attendance check-out is now an explicit, in-range button press on the
+      // dashboard — no longer recorded automatically on logout.
       await signOut(auth);
       console.log('Firebase signOut successful');
       // Clear local state immediately

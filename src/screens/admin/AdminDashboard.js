@@ -181,18 +181,18 @@ const AdminDashboard = ({ navigation }) => {
           onPress={() => navigation.navigate('ExecutiveLeads', { assignmentFilter: 'unassigned', filterTitle: 'Unassigned Leads' })}
         />
         <StatCard
-          icon="chatbubbles"
-          title="Contacted"
-          value={stats?.contacted || 0}
-          color="#5856D6"
-          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.CONTACTED, filterTitle: 'Contacted Leads' })}
+          icon="flame"
+          title="Hot"
+          value={stats?.hot || 0}
+          color="#FF3B30"
+          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.HOT, filterTitle: 'Hot Leads' })}
         />
         <StatCard
           icon="location"
           title="Site Visit"
-          value={stats?.proposal || 0}
+          value={stats?.siteVisit || 0}
           color="#FF2D55"
-          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.PROPOSAL, filterTitle: 'Site Visit Leads' })}
+          onPress={() => navigation.navigate('ExecutiveLeads', { presetStatus: LEAD_STATUS.SITE_VISIT, filterTitle: 'Site Visit Leads' })}
         />
       </View>
 
@@ -239,16 +239,24 @@ const AdminDashboard = ({ navigation }) => {
             <Text style={styles.statusText}>New: {stats?.new || 0}</Text>
           </View>
           <View style={styles.statusItem}>
-            <View style={[styles.statusDot, { backgroundColor: '#5856D6' }]} />
-            <Text style={styles.statusText}>Contacted: {stats?.contacted || 0}</Text>
+            <View style={[styles.statusDot, { backgroundColor: '#FF3B30' }]} />
+            <Text style={styles.statusText}>Hot: {stats?.hot || 0}</Text>
           </View>
           <View style={styles.statusItem}>
             <View style={[styles.statusDot, { backgroundColor: '#FF9500' }]} />
-            <Text style={styles.statusText}>Qualified: {stats?.qualified || 0}</Text>
+            <Text style={styles.statusText}>Warm: {stats?.warm || 0}</Text>
+          </View>
+          <View style={styles.statusItem}>
+            <View style={[styles.statusDot, { backgroundColor: '#5AC8FA' }]} />
+            <Text style={styles.statusText}>Cold: {stats?.cold || 0}</Text>
+          </View>
+          <View style={styles.statusItem}>
+            <View style={[styles.statusDot, { backgroundColor: '#5856D6' }]} />
+            <Text style={styles.statusText}>RNR: {stats?.rnr || 0}</Text>
           </View>
           <View style={styles.statusItem}>
             <View style={[styles.statusDot, { backgroundColor: '#FF2D55' }]} />
-            <Text style={styles.statusText}>Site Visit: {stats?.proposal || 0}</Text>
+            <Text style={styles.statusText}>Site Visit: {stats?.siteVisit || 0}</Text>
           </View>
           <View style={styles.statusItem}>
             <View style={[styles.statusDot, { backgroundColor: '#34C759' }]} />
@@ -314,7 +322,7 @@ const AdminDashboard = ({ navigation }) => {
                 <View style={[styles.statPill, { backgroundColor: '#FDE9EF' }]}>
                   <Ionicons name="location-outline" size={14} color="#FF2D55" />
                   <Text style={[styles.statPillText, { color: '#FF2D55' }]}>
-                    Site Visits: {countInWindow(executive.siteVisitEvents, windowStartMs)}
+                    Site Visits: {executive.siteVisits || 0}
                   </Text>
                 </View>
               </View>

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { getAllLeads, deleteLead, assignLeadToExecutive, getAllUsers, subscribeToAllLeads } from '../../services/firestoreService';
 import { syncLeadsFromGoogleSheet, syncLeadsToFirestore } from '../../services/googleSheetsService';
-import { LEAD_STATUS } from '../../constants/constants';
+import { LEAD_STATUS, getLeadStatusColor } from '../../constants/constants';
 import { exportLeadsToCsv } from '../../utils/exportLeads';
 import { useDialog } from '../../context/DialogContext';
 
@@ -22,6 +22,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(presetStatus || 'All');
   const [currentPage, setCurrentPage] = useState(1);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [sourceModalVisible, setSourceModalVisible] = useState(false);
   const [sheetModalVisible, setSheetModalVisible] = useState(false);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -210,17 +211,47 @@ const LeadManagementScreen = ({ navigation, route }) => {
     }
   };
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case LEAD_STATUS.NEW: return '#007AFF';
-      case LEAD_STATUS.CONTACTED: return '#5856D6';
-      case LEAD_STATUS.QUALIFIED: return '#FF9500';
-      case LEAD_STATUS.PROPOSAL: return '#FF2D55';
-      case LEAD_STATUS.WON: return '#34C759';
-      case LEAD_STATUS.LOST: return '#FF3B30';
-      default: return '#999';
-    }
+  const toggleSelect = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
+
+  // Select / clear all currently-filtered leads.
+  const allSelected = filteredLeads.length > 0 && filteredLeads.every((l) => selectedIds.includes(l.id));
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : filteredLeads.map((l) => l.id));
+  };
+
+  // Bulk (re)assign every selected lead to one executive.
+  const handleAssignSelected = async () => {
+    if (selectedIds.length === 0) return;
+    if (executives.length === 0) {
+      Alert.alert('No Executives', 'No executives available to assign');
+      return;
+    }
+    const uid = await select({
+      title: `Assign ${selectedIds.length} lead(s) to`,
+      options: executives.map((exec) => ({ label: exec.name, value: exec.uid })),
+    });
+    if (uid == null) return;
+
+    const exec = executives.find((e) => e.uid === uid);
+    let ok = 0;
+    for (const id of selectedIds) {
+      try {
+        await assignLeadToExecutive(id, uid);
+        ok += 1;
+      } catch (error) {
+        console.error('Error assigning lead:', id, error);
+      }
+    }
+    setSelectedIds([]);
+    Alert.alert(
+      ok === selectedIds.length ? 'Success' : 'Partially done',
+      `${ok} of ${selectedIds.length} lead(s) assigned to ${exec?.name || 'executive'}`
+    );
+  };
+
+  const getStatusColor = getLeadStatusColor;
 
   const renderLeadItem = ({ item }) => (
     <TouchableOpacity
@@ -229,6 +260,17 @@ const LeadManagementScreen = ({ navigation, route }) => {
       activeOpacity={0.7}
     >
       <View style={styles.leadHeader}>
+        <TouchableOpacity
+          onPress={(e) => { e.stopPropagation(); toggleSelect(item.id); }}
+          style={styles.checkbox}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Ionicons
+            name={selectedIds.includes(item.id) ? 'checkbox' : 'square-outline'}
+            size={22}
+            color="#007AFF"
+          />
+        </TouchableOpacity>
         <View style={styles.leadInfo}>
           <Text style={styles.leadName}>{item.name}</Text>
           <Text style={styles.leadContact}>{item.email} • {item.phone}</Text>
@@ -254,6 +296,15 @@ const LeadManagementScreen = ({ navigation, route }) => {
           </Text>
         </View>
       </View>
+
+      {item.status === 'Site Visit' && !!item.nextFollowUp && (
+        <View style={styles.visitDateRow}>
+          <Ionicons name="location" size={15} color="#FF2D55" />
+          <Text style={styles.visitDateText}>
+            Visit Date: {new Date(item.nextFollowUp).toLocaleDateString()}
+          </Text>
+        </View>
+      )}
 
       <View style={styles.leadActions}>
         <TouchableOpacity
@@ -399,10 +450,37 @@ const LeadManagementScreen = ({ navigation, route }) => {
         </View>
       )}
 
+      <View style={styles.selectBar}>
+        <TouchableOpacity
+          style={styles.selectAllBtn}
+          onPress={toggleSelectAll}
+          disabled={filteredLeads.length === 0}
+        >
+          <Ionicons
+            name={allSelected ? 'checkbox' : 'square-outline'}
+            size={20}
+            color={filteredLeads.length === 0 ? '#ccc' : '#007AFF'}
+          />
+          <Text style={[styles.selectAllText, filteredLeads.length === 0 && { color: '#ccc' }]}>
+            Select all ({filteredLeads.length})
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.assignSelectedBtn, selectedIds.length === 0 && styles.assignSelectedBtnDisabled]}
+          onPress={handleAssignSelected}
+          disabled={selectedIds.length === 0}
+        >
+          <Ionicons name="person-add" size={16} color="#fff" />
+          <Text style={styles.assignSelectedText}>Assign ({selectedIds.length})</Text>
+        </TouchableOpacity>
+      </View>
+
       <FlatList
         data={pageLeads}
         renderItem={renderLeadItem}
         keyExtractor={(item) => item.id}
+        extraData={selectedIds}
         contentContainerStyle={styles.listContent}
         ListFooterComponent={renderPagination}
         ListEmptyComponent={
@@ -595,6 +673,47 @@ const styles = StyleSheet.create({
     padding: 15,
     backgroundColor: '#fff',
   },
+  selectBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: '#f0f0f0',
+  },
+  selectAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  selectAllText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#007AFF',
+    marginLeft: 6,
+  },
+  assignSelectedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#007AFF',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  assignSelectedBtnDisabled: {
+    backgroundColor: '#bcd7f5',
+  },
+  assignSelectedText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+    marginLeft: 6,
+  },
+  checkbox: {
+    marginRight: 10,
+    justifyContent: 'center',
+  },
   searchInput: {
     flex: 1,
     backgroundColor: '#f5f5f5',
@@ -716,6 +835,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#666',
     marginLeft: 4,
+  },
+  visitDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 4,
+  },
+  visitDateText: {
+    fontSize: 13,
+    color: '#FF2D55',
+    fontWeight: '600',
   },
   leadActions: {
     flexDirection: 'row',

@@ -43,7 +43,7 @@ const CPLoginScreen = ({ navigation }) => {
       >
         <View style={[styles.form, isWeb && styles.webForm]}>
           <View style={styles.header}>
-            <Text style={styles.title}>Terra Vista</Text>
+            <Text style={styles.title}>Mj Realty</Text>
             <Text style={styles.subtitle}>Channel Partner Login</Text>
           </View>
 

@@ -3,24 +3,25 @@ import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, 
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../../../firebaseConfig';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
-import { getAllUsers, assignCPLeadToExecutive } from '../../services/firestoreService';
+import { getAllUsers, assignCPLeadToExecutive, deleteCPLead } from '../../services/firestoreService';
 import { useDialog } from '../../context/DialogContext';
 
 const PAGE_SIZE = 10;
 
 const CPLeadsScreen = ({ navigation, route }) => {
   const { partnerId, partnerName } = route.params || {};
-  const { select } = useDialog();
+  const { select, confirm } = useDialog();
   const [leads, setLeads] = useState([]);
   const [executives, setExecutives] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
   const [selectedIds, setSelectedIds] = useState([]);
 
   useEffect(() => {
-    setCurrentPage(1); // reset to first page when the search changes
-  }, [searchQuery]);
+    setCurrentPage(1); // reset to first page when the search or filter changes
+  }, [searchQuery, statusFilter]);
 
   useEffect(() => {
     const q = query(
@@ -76,6 +77,22 @@ const CPLeadsScreen = ({ navigation, route }) => {
     } catch (error) {
       console.error('Error assigning lead:', error);
       Alert.alert('Error', 'Failed to assign lead');
+    }
+  };
+
+  const handleDeleteLead = async (leadId) => {
+    const ok = await confirm({
+      title: 'Delete Lead',
+      message: 'Are you sure you want to delete this lead?',
+      confirmText: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteCPLead(leadId);
+      Alert.alert('Success', 'Lead deleted successfully');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to delete lead');
     }
   };
 
@@ -136,6 +153,18 @@ const CPLeadsScreen = ({ navigation, route }) => {
     }
   };
 
+  // Filter by status. Options are built from the statuses actually present on the
+  // CP leads (they use their own status values), labelled via getStatusLabel.
+  const openStatusFilter = async () => {
+    const present = Array.from(new Set(leads.map((l) => l.status).filter(Boolean)));
+    const options = [
+      { label: 'All statuses', value: 'All' },
+      ...present.map((s) => ({ label: getStatusLabel(s), value: s })),
+    ];
+    const chosen = await select({ title: 'Filter by Status', options, value: statusFilter });
+    if (chosen != null) setStatusFilter(chosen);
+  };
+
   const formatDate = (timestamp) => {
     if (!timestamp) return 'N/A';
     const date = timestamp.toDate();
@@ -146,8 +175,19 @@ const CPLeadsScreen = ({ navigation, route }) => {
     });
   };
 
+  const openDetails = (item) => navigation.navigate('LeadDetail', {
+    leadId: item.id,
+    leadData: {
+      ...item,
+      source: 'channelPartner',
+      name: item.leadName,
+      email: item.leadEmail,
+      phone: item.leadPhone,
+    },
+  });
+
   const renderLeadItem = ({ item }) => (
-    <View style={styles.leadCard}>
+    <TouchableOpacity style={styles.leadCard} activeOpacity={0.7} onPress={() => openDetails(item)}>
       <View style={styles.leadHeader}>
         {!item.assignedTo && (
           <TouchableOpacity
@@ -176,13 +216,13 @@ const CPLeadsScreen = ({ navigation, route }) => {
           <Ionicons name="person-outline" size={16} color="#666" />
           <Text style={styles.detailText}>CP: {item.channelPartnerName}</Text>
         </View>
-        {item.projectInterest && (
+        {!!item.projectInterest && (
           <View style={styles.detailItem}>
             <Ionicons name="home-outline" size={16} color="#666" />
             <Text style={styles.detailText}>{item.projectInterest}</Text>
           </View>
         )}
-        {item.budget && (
+        {!!item.budget && (
           <View style={styles.detailItem}>
             <Ionicons name="cash-outline" size={16} color="#666" />
             <Text style={styles.detailText}>{item.budget}</Text>
@@ -193,6 +233,15 @@ const CPLeadsScreen = ({ navigation, route }) => {
           <Text style={styles.detailText}>{formatDate(item.createdAt)}</Text>
         </View>
       </View>
+
+      {item.status === 'Site Visit' && !!item.nextFollowUp && (
+        <View style={styles.visitDateRow}>
+          <Ionicons name="location" size={15} color="#FF2D55" />
+          <Text style={styles.visitDateText}>
+            Visit Date: {new Date(item.nextFollowUp).toLocaleDateString()}
+          </Text>
+        </View>
+      )}
 
       <View style={styles.leadActions}>
         <TouchableOpacity
@@ -209,17 +258,26 @@ const CPLeadsScreen = ({ navigation, route }) => {
             {item.assignedTo ? 'Assigned' : 'Assign'}
           </Text>
         </TouchableOpacity>
-        <Text style={styles.leadId}>ID: {item.id}</Text>
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={() => handleDeleteLead(item.id)}
+        >
+          <Ionicons name="trash-outline" size={20} color="#FF3B30" />
+          <Text style={styles.actionText}>Delete</Text>
+        </TouchableOpacity>
+        {/* <Text style={styles.leadId}>ID: {item.id}</Text> */}
       </View>
-    </View>
+    </TouchableOpacity>
   );
 
   const filteredLeads = leads.filter((l) => {
     const s = searchQuery.trim().toLowerCase();
-    if (!s) return true;
-    return (l.leadName || '').toLowerCase().includes(s)
+    const matchesSearch = !s
+      || (l.leadName || '').toLowerCase().includes(s)
       || (l.leadPhone || '').includes(searchQuery.trim())
       || (l.leadEmail || '').toLowerCase().includes(s);
+    const matchesStatus = statusFilter === 'All' || (l.status || '') === statusFilter;
+    return matchesSearch && matchesStatus;
   });
 
   // Only unassigned leads can be selected for assignment.
@@ -285,13 +343,28 @@ const CPLeadsScreen = ({ navigation, route }) => {
       </View>
 
       <View style={styles.controls}>
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search leads (name, phone, email)..."
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          autoCapitalize="none"
-        />
+        <View style={styles.searchRow}>
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search leads (name, phone, email)..."
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            autoCapitalize="none"
+          />
+          <TouchableOpacity style={styles.filterButton} onPress={openStatusFilter}>
+            <Ionicons name="filter" size={20} color="#007AFF" />
+          </TouchableOpacity>
+        </View>
+
+        {statusFilter !== 'All' && (
+          <View style={styles.filterTag}>
+            <Text style={styles.filterTagText}>Status: {getStatusLabel(statusFilter)}</Text>
+            <TouchableOpacity onPress={() => setStatusFilter('All')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="close-circle" size={16} color="#FF3B30" />
+            </TouchableOpacity>
+          </View>
+        )}
+
         <View style={styles.selectBar}>
           <TouchableOpacity
             style={styles.selectAllBtn}
@@ -383,12 +456,42 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#e0e0e0',
   },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   searchInput: {
+    flex: 1,
     backgroundColor: '#f2f2f2',
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: 15,
+  },
+  filterButton: {
+    width: 44,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#E3F2FD',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  filterTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    marginTop: 10,
+    backgroundColor: '#F0F7FF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+  },
+  filterTagText: {
+    fontSize: 13,
+    color: '#007AFF',
+    fontWeight: '600',
   },
   selectBar: {
     flexDirection: 'row',
@@ -486,6 +589,17 @@ const styles = StyleSheet.create({
     color: '#666',
     marginLeft: 6,
   },
+  visitDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 4,
+  },
+  visitDateText: {
+    fontSize: 13,
+    color: '#FF2D55',
+    fontWeight: '600',
+  },
   leadActions: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -501,6 +615,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 8,
+    marginRight: 12,
   },
   assignButton: {
     backgroundColor: '#007AFF',

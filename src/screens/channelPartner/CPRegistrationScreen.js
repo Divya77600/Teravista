@@ -11,14 +11,22 @@ const CPRegistrationScreen = ({ navigation }) => {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [company, setCompany] = useState('');
+  const [reraNumber, setReraNumber] = useState('');
+  const [panNumber, setPanNumber] = useState('');
   const [address, setAddress] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleRegister = async () => {
-    if (!name || !email || !phone || !company || !address || !password || !confirmPassword) {
+    if (!name || !email || !phone || !company || !reraNumber || !panNumber || !address || !password || !confirmPassword) {
       Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
+    // PAN format: 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F).
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber.trim().toUpperCase())) {
+      Alert.alert('Error', 'Please enter a valid PAN number (e.g. ABCDE1234F)');
       return;
     }
 
@@ -53,6 +61,8 @@ const CPRegistrationScreen = ({ navigation }) => {
         email: email,
         phone: phone,
         company: company,
+        reraNumber: reraNumber.trim(),
+        panNumber: panNumber.trim().toUpperCase(),
         address: address,
         status: 'pending', // Pending admin approval
         createdAt: new Date(),
@@ -89,7 +99,7 @@ const CPRegistrationScreen = ({ navigation }) => {
       >
         <View style={[styles.form, isWeb && styles.webForm]}>
           <View style={styles.header}>
-            <Text style={styles.title}>Terra Vista</Text>
+            <Text style={styles.title}>Mj Realty</Text>
             <Text style={styles.subtitle}>Channel Partner Registration</Text>
           </View>
 
@@ -122,6 +132,21 @@ const CPRegistrationScreen = ({ navigation }) => {
             value={company}
             onChangeText={setCompany}
             autoCapitalize="words"
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="RERA Number"
+            value={reraNumber}
+            onChangeText={setReraNumber}
+            autoCapitalize="characters"
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="PAN Number"
+            value={panNumber}
+            onChangeText={(t) => setPanNumber(t.toUpperCase())}
+            autoCapitalize="characters"
+            maxLength={10}
           />
           <TextInput
             style={[styles.input, styles.textArea]}
