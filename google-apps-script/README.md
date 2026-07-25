@@ -100,6 +100,50 @@ changing the sheet), run **`setup`** again — it resets the cursor.
 
 ---
 
+## Syncing more than one spreadsheet
+
+The sync can pull from several workbooks at once. `SHEET_ID` is the primary sheet;
+list any **additional** spreadsheet ids in `SHEET_IDS`:
+
+```js
+SHEET_IDS: [
+  '1CdD30haQEfMWtuAr31k4FDUPynz6n7Nr7jadbWkIy9g', // second workbook
+],
+```
+
+- **Every tab** of every listed workbook is scanned, and **tabs added later
+  (3rd, 4th, …) are picked up automatically** — no reconfiguration. Each tab gets
+  its own `crm_synced` marker column and its own column auto-detection, so tabs
+  with different headers (e.g. `Name/Phone/Mail` vs `Name/Phone/Email`) all work.
+- **Dedup is global** — the same person appearing in two sheets creates one lead.
+- **Access:** share each added spreadsheet with the script's Google account with
+  **Editor** access (it writes the marker column). View-only is not enough.
+
+### Ignoring a sheet's existing backlog (sync only new rows)
+
+To onboard a workbook that already has months of rows you *don't* want flooding the
+CRM — importing only rows added from now on — add its id to
+**`BASELINE_ON_FIRST_SIGHT`** as well:
+
+```js
+SHEET_IDS:               ['1CdD30…'],
+BASELINE_ON_FIRST_SIGHT: ['1CdD30…'],
+```
+
+The first time the sync sees each tab of that workbook, it stamps all current rows
+as already-synced and imports **nothing**; only rows added afterwards sync. This
+happens automatically for the tabs present today **and any tab added later**, so a
+new 3rd/4th tab's pre-existing content is ignored too, with no manual step.
+
+- If a flagged workbook lacks Editor access, its tabs are **skipped** (the backlog
+  is never imported) until access is granted — check **Executions** for a `⚠️` log.
+- Leave a workbook **out** of `BASELINE_ON_FIRST_SIGHT` to import all its rows
+  (the default, e.g. the Meta Ads `SHEET_ID`).
+- `baselineSheet2()` is an optional manual re-baseline helper; it is not needed for
+  normal onboarding.
+
+---
+
 ## Notes
 - The in-app **Manage Leads → Sync** button still works for a manual, on-demand
   import (it uses the same column detection). The Apps Script is the always-on

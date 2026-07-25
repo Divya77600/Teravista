@@ -35,10 +35,28 @@ var CONFIG = {
   SHEET_ID: '1ID8poZoICGb6qHZkBDXcDWmIZG07PZ58h2lfDFrk37o',
 
   // OPTIONAL: additional spreadsheet files (different links) to also import from.
-  // Leave empty ([]) for just SHEET_ID. Add more ids to sync several workbooks,
-  // e.g. ['<anotherSpreadsheetId>', ...]. Every tab of every listed workbook is
-  // scanned; dedup is global so the same lead across files won't double-import.
-  SHEET_IDS: [],
+  // Leave empty ([]) for just SHEET_ID. Every tab of every listed workbook is
+  // scanned, and tabs added later (3rd, 4th, …) are picked up AUTOMATICALLY — no
+  // reconfiguration needed. Dedup is global so the same lead across files won't
+  // double-import.
+  //
+  // To IGNORE a workbook's existing backlog (sync only rows added afterwards), also
+  // add its id to BASELINE_ON_FIRST_SIGHT below.
+  SHEET_IDS: [
+    // '1CdD30haQEfMWtuAr31k4FDUPynz6n7Nr7jadbWkIy9g', // Sheet 2
+  ],
+
+  // Spreadsheet ids (a subset of SHEET_ID / SHEET_IDS) whose EXISTING rows should
+  // be ignored. The first time the sync sees each tab (it has no crm_synced column
+  // yet) it marks every current row as synced WITHOUT importing them, then syncs
+  // only rows added afterwards. This applies to the tabs present today AND any tab
+  // added later (3rd, 4th, …) — new tabs are baselined automatically on first sight.
+  // Requires edit access; a flagged workbook without it is skipped entirely (its
+  // backlog is never imported). Leave a workbook OUT to import ALL of its rows
+  // (the default, e.g. the Meta Ads SHEET_ID).
+  BASELINE_ON_FIRST_SIGHT: [
+    // '1CdD30haQEfMWtuAr31k4FDUPynz6n7Nr7jadbWkIy9g', // Sheet 2
+  ],
 
   // Which tabs to import from (applies to every workbook above). Leave
   // SHEET_NAMES empty ([]) to import EVERY tab (so newly added tabs like
@@ -342,6 +360,70 @@ function writeMarkers(sheet, col, rowNums, stamp) {
   }
 }
 
+/* --------------------- baseline (ignore existing backlog) --------------------- */
+
+// True if this tab's workbook is flagged in CONFIG.BASELINE_ON_FIRST_SIGHT — i.e.
+// its existing rows should be ignored and only rows added later synced.
+function isBaselineFirstSight(sheet) {
+  var ids = CONFIG.BASELINE_ON_FIRST_SIGHT || [];
+  if (!ids.length) return false;
+  try { return ids.indexOf(sheet.getParent().getId()) !== -1; }
+  catch (e) { return false; }
+}
+
+// The spreadsheet targeted by the optional manual baselineSheet2() helper below.
+var SECOND_SHEET_ID = '1CdD30haQEfMWtuAr31k4FDUPynz6n7Nr7jadbWkIy9g';
+
+/**
+ * OPTIONAL manual helper — usually NOT needed. Workbooks listed in
+ * CONFIG.BASELINE_ON_FIRST_SIGHT are baselined automatically the first time the
+ * sync sees each tab (today's tabs AND any tab added later), so onboarding needs
+ * no manual step. Use this only to (re)baseline a spreadsheet's existing rows on
+ * demand, e.g. after clearing the marker column. Stamps every existing data row on
+ * every tab WITHOUT importing anything. Idempotent: only stamps rows whose marker
+ * cell is still empty.
+ *
+ * REQUIRES edit access to the spreadsheet (the marker is written into the sheet).
+ * If access is missing it logs a ⚠️ and stamps nothing. Never touches Firestore or
+ * any other spreadsheet.
+ */
+function baselineExistingRows(spreadsheetId) {
+  var ss;
+  try { ss = SpreadsheetApp.openById(spreadsheetId); }
+  catch (e) { throw new Error('Cannot open spreadsheet ' + spreadsheetId + ' (grant the script edit access): ' + e.message); }
+
+  var stamp = 'baseline ' + new Date().toISOString();
+  var tabs = selectSheets(ss);
+  if (!tabs.length) { Logger.log('No matching tabs in %s.', spreadsheetId); return; }
+
+  tabs.forEach(function (sheet) {
+    var lastRow = sheet.getLastRow();
+    var col = ensureMarkerColumn(sheet); // creates the crm_synced header; 0 if no edit access / empty tab
+    if (!col) {
+      Logger.log('⚠️ "%s": no edit access or empty tab — nothing baselined. Grant Editor access before enabling SHEET_IDS.', sheet.getName());
+      return;
+    }
+    if (lastRow < 2) { Logger.log('"%s": no data rows to baseline.', sheet.getName()); return; }
+
+    // Only stamp rows whose marker cell is currently empty, so a prior baseline /
+    // real sync is never disturbed.
+    var existing = sheet.getRange(2, col, lastRow - 1, 1).getValues();
+    var rowNums = [];
+    for (var i = 0; i < existing.length; i++) {
+      if (String(existing[i][0]).trim() === '') rowNums.push(i + 2);
+    }
+    if (!rowNums.length) { Logger.log('"%s": all rows already marked — nothing to do.', sheet.getName()); return; }
+    writeMarkers(sheet, col, rowNums, stamp);
+    Logger.log('✅ "%s": baselined %s existing row(s) as already-synced.', sheet.getName(), rowNums.length);
+  });
+  Logger.log('Baseline complete for %s. You may now enable it in CONFIG.SHEET_IDS and Save.', spreadsheetId);
+}
+
+// Optional convenience wrapper: manually (re)baseline the second spreadsheet.
+function baselineSheet2() {
+  baselineExistingRows(SECOND_SHEET_ID);
+}
+
 /* --------------------- sync --------------------- */
 
 var RUN_BUDGET_MS = 5 * 60 * 1000; // soft per-run budget (Apps Script hard cap ~6 min)
@@ -395,8 +477,29 @@ function syncOneSheet(sheet, token, executives) {
     return 0;
   }
 
-  var markerCol = ensureMarkerColumn(sheet); // 1-based (0 if empty tab)
+  // Detect a first-ever visit to this tab (no marker column yet) BEFORE creating
+  // it, so ignore-backlog workbooks can baseline instead of import.
+  var hadMarker = findMarkerColumn(sheet) !== 0;
+  var markerCol = ensureMarkerColumn(sheet); // 1-based (0 if empty tab / no edit access)
   var markerIdx = markerCol - 1;             // 0-based index into a row array
+
+  // Ignore-backlog workbooks (CONFIG.BASELINE_ON_FIRST_SIGHT): the first time we
+  // see a tab, stamp all current rows as synced and import NOTHING — only rows
+  // added afterwards sync. This auto-covers new tabs (3rd, 4th, …) added later.
+  if (isBaselineFirstSight(sheet)) {
+    if (!markerCol) {
+      Logger.log('⚠️ "%s": ignore-backlog workbook but no edit access — skipping so the backlog is NOT imported. Grant Editor access.', sheet.getName());
+      return 0;
+    }
+    if (!hadMarker) {
+      var baseStamp = 'baseline ' + new Date().toISOString();
+      var baseRows = [];
+      for (var b = headerOffset; b < values.length; b++) baseRows.push(b + 1);
+      if (baseRows.length) writeMarkers(sheet, markerCol, baseRows, baseStamp);
+      Logger.log('First-sight baseline on "%s": marked %s existing row(s), imported 0.', sheet.getName(), baseRows.length);
+      return 0;
+    }
+  }
 
   // First pass (in-memory, no Firestore): collect un-synced candidate lead rows.
   var candidates = [];
