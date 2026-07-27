@@ -53,7 +53,8 @@ const AdminDashboard = ({ navigation }) => {
   const loadData = async () => {
     try {
       const leadStats = await getLeadStatistics();
-      const users = await getAllUsers();
+      const windowStartMs = getWindowStartMs(execFilter);
+      const users = await getAllUsers(windowStartMs);
       setStats(leadStats);
       setExecutives(users);
     } catch (error) {
@@ -69,7 +70,7 @@ const AdminDashboard = ({ navigation }) => {
   useFocusEffect(
     React.useCallback(() => {
       loadData();
-    }, [])
+    }, [execFilter])
   );
 
   const handleLogout = async () => {
@@ -285,7 +286,7 @@ const AdminDashboard = ({ navigation }) => {
             <TouchableOpacity
               key={executive.id}
               style={styles.executiveCard}
-              onPress={() => navigation.navigate('ExecutiveLeads', { executiveId: executive.uid, executiveName: executive.name })}
+              onPress={() => navigation.navigate('ExecutiveLeads', { executiveId: executive.uid, executiveName: executive.name, execFilter })}
               activeOpacity={0.7}
             >
               <View style={styles.executiveHeader}>
@@ -310,7 +311,7 @@ const AdminDashboard = ({ navigation }) => {
                 <View style={[styles.statPill, { backgroundColor: '#E8F8EE' }]}>
                   <Ionicons name="checkmark-done-outline" size={14} color="#34C759" />
                   <Text style={[styles.statPillText, { color: '#34C759' }]}>
-                    Closed: {executive.leadsClosed || 0}
+                    Won: {executive.leadsWon || 0}
                   </Text>
                 </View>
                 <View style={[styles.statPill, { backgroundColor: '#EDE7F6' }]}>

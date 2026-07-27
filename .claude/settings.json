@@ -1,4 +1,11 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(npx --yes eas-cli@latest update --branch preview --message \"Follow-up date & time capture; CP registration + auth fixes\")",
+      "Bash(node -e \"try{const a=require\\('./app.json'\\);const e=a.expo||{};console.log\\('runtimeVersion:',JSON.stringify\\(e.runtimeVersion\\)\\);console.log\\('updates:',JSON.stringify\\(e.updates\\)\\);}catch\\(err\\){console.log\\(err.message\\)}\")",
+      "Bash(npx --yes eas-cli@latest update --branch preview --environment preview --message \"Follow-up date & time capture; CP registration + auth fixes\")"
+    ]
+  },
   "enabledPlugins": {
     "expo@claude-plugins-official": true
   }

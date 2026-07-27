@@ -12,6 +12,9 @@ const CPManagementScreen = ({ navigation }) => {
   const { userData } = useAuth();
   const { confirm } = useDialog();
   const [partners, setPartners] = useState([]);
+  // Live lead counts keyed by channelPartnerId (CP uid). Computed from the
+  // cpLeads collection so the card never shows a stale denormalized counter.
+  const [leadCounts, setLeadCounts] = useState({});
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // all, pending, approved, rejected
   const [searchQuery, setSearchQuery] = useState('');
@@ -47,6 +50,26 @@ const CPManagementScreen = ({ navigation }) => {
       console.error('Error fetching channel partners:', error);
       setLoading(false);
     });
+
+    return unsubscribe;
+  }, []);
+
+  // Live count of actual cpLeads per channel partner. This is the source of
+  // truth for the "Leads" stat — the stored totalLeadsSubmitted counter drifts
+  // out of sync when leads are deleted, so we never rely on it for display.
+  useEffect(() => {
+    const unsubscribe = onSnapshot(
+      collection(db, 'cpLeads'),
+      (snapshot) => {
+        const counts = {};
+        snapshot.docs.forEach((d) => {
+          const cpId = d.data().channelPartnerId;
+          if (cpId) counts[cpId] = (counts[cpId] || 0) + 1;
+        });
+        setLeadCounts(counts);
+      },
+      (error) => console.error('Error counting cpLeads:', error)
+    );
 
     return unsubscribe;
   }, []);
@@ -201,7 +224,7 @@ const CPManagementScreen = ({ navigation }) => {
         </View>
         <View style={styles.statItem}>
           <Ionicons name="people-outline" size={16} color="#007AFF" />
-          <Text style={styles.statText}>Leads: {item.totalLeadsSubmitted || 0}</Text>
+          <Text style={styles.statText}>Leads: {leadCounts[item.uid || item.id] || 0}</Text>
         </View>
         <View style={styles.statItem}>
           <Ionicons name="checkmark-circle-outline" size={16} color="#34C759" />

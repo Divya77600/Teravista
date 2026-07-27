@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
 import { subscribeToAssignedLeads } from '../../services/firestoreService';
-import { LEAD_STATUS, getLeadStatusColor } from '../../constants/constants';
+import { LEAD_STATUS, getLeadStatusColor, formatVisitDateTime } from '../../constants/constants';
 import { exportLeadsToCsv } from '../../utils/exportLeads';
 
 const PAGE_SIZE = 10;
@@ -131,15 +131,29 @@ const MyLeadsScreen = ({ navigation, route }) => {
         </View>
       </View>
 
-      {!!item.nextFollowUp && (
+      {item.source === 'channelPartner' && !!item.channelPartnerCompany && (
+        <View style={styles.cpCompanyRow}>
+          <Ionicons name="business" size={14} color="#34C759" />
+          <Text style={styles.cpCompanyText}>CP - {item.channelPartnerCompany}</Text>
+        </View>
+      )}
+
+      {item.status === 'Site Visit' && !!(item.siteVisitAt || item.nextFollowUp) && (
         <View style={styles.followUpInfo}>
-          <Ionicons
-            name={item.status === 'Site Visit' ? 'location' : 'calendar'}
-            size={14}
-            color={item.status === 'Site Visit' ? '#FF2D55' : '#FF9500'}
-          />
+          <Ionicons name="location" size={14} color="#FF2D55" />
           <Text style={styles.followUpText}>
-            {item.status === 'Site Visit' ? 'Visit Date' : 'Next Follow-up'}: {new Date(item.nextFollowUp).toLocaleDateString()}
+            Visit: {item.siteVisitAt
+              ? formatVisitDateTime(item.siteVisitAt)
+              : new Date(item.nextFollowUp).toLocaleDateString()}
+          </Text>
+        </View>
+      )}
+
+      {item.status !== 'Site Visit' && !!item.nextFollowUp && (
+        <View style={styles.followUpInfo}>
+          <Ionicons name="calendar" size={14} color="#FF9500" />
+          <Text style={styles.followUpText}>
+            Next Follow-up: {new Date(item.nextFollowUp).toLocaleDateString()}
           </Text>
         </View>
       )}
@@ -515,6 +529,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#FF9500',
     marginLeft: 6,
+  },
+  cpCompanyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 6,
+  },
+  cpCompanyText: {
+    fontSize: 13,
+    color: '#34C759',
+    fontWeight: '600',
   },
   contactActions: {
     flexDirection: 'row',

@@ -60,7 +60,7 @@ const TEMPLATES = {
     hasEastGarden: true,
     hasClubHouse: true,
     hasAmenities: true,
-    hasGST: true,
+    hasGST: false,
     amenitiesRate: 200, // ₹/sqft of super built-up area
     gstRate: 0.05,
     // Down payment: 25% of plot cost + 15% of construction cost.
@@ -102,7 +102,7 @@ const computeSchedule = (t, inp) => {
   const corner = num(inp.cornerPremium);
   const eastGarden = t.hasEastGarden ? num(inp.eastGardenCharges) : 0;
   const clubHouse = t.hasClubHouse ? num(inp.clubHouse) : 0;
-  const amenities = t.hasAmenities ? t.amenitiesRate * superArea : 0;
+  const amenities = t.hasAmenities ? num(inp.amenities) : 0;
 
   const unitValue = rate * superArea;
   const baseA = unitValue + corner + eastGarden + clubHouse + amenities;
@@ -210,6 +210,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
   const [cornerPremium, setCornerPremium] = useState('');
   const [eastGardenCharges, setEastGardenCharges] = useState('');
   const [clubHouse, setClubHouse] = useState('');
+  const [amenities, setAmenities] = useState('');
   // Down payments: blank = use the template's suggested amount, or type to override.
   const [plotDown, setPlotDown] = useState('');
   const [constrDown, setConstrDown] = useState('');
@@ -231,6 +232,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
         setCornerPremium(ps.cornerPremium ? String(ps.cornerPremium) : '');
         setEastGardenCharges(ps.eastGardenCharges ? String(ps.eastGardenCharges) : '');
         setClubHouse(ps.clubHouse ? String(ps.clubHouse) : '');
+        setAmenities(ps.amenities ? String(ps.amenities) : '');
         setPlotDown(ps.plotDown != null ? String(ps.plotDown) : '');
         setConstrDown(ps.constrDown != null ? String(ps.constrDown) : '');
       } catch (e) {
@@ -252,6 +254,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
     cornerPremium,
     eastGardenCharges,
     clubHouse,
+    amenities,
     plotDown,
     constrDown,
   });
@@ -270,6 +273,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
           cornerPremium: num(cornerPremium),
           eastGardenCharges: num(eastGardenCharges),
           clubHouse: num(clubHouse),
+          amenities: num(amenities),
           plotDown: plotDown.trim() === '' ? null : num(plotDown),
           constrDown: constrDown.trim() === '' ? null : num(constrDown),
         },
@@ -296,7 +300,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
 
     const inputs = {
       ratePerSqft, superBuiltUpArea, plotArea, plotCost,
-      cornerPremium, eastGardenCharges, clubHouse, plotDown, constrDown,
+      cornerPremium, eastGardenCharges, clubHouse, amenities, plotDown, constrDown,
     };
 
     // Render every section for one template.
@@ -311,7 +315,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
       if (tpl.hasEastGarden) valueRows.push(row('East/Garden Facing Charges', money(cc.eastGarden)));
       valueRows.push(row('Corner / Cul-de-sac Premium', money(cc.corner)));
       if (tpl.hasClubHouse) valueRows.push(row('Club House', money(cc.clubHouse)));
-      if (tpl.hasAmenities) valueRows.push(row(`Amenities (${tpl.amenitiesRate}/sqft)`, money(cc.amenities)));
+      if (tpl.hasAmenities) valueRows.push(row('Amenities', money(cc.amenities)));
       valueRows.push(row('Total Base Price (A)', money(cc.baseA), true));
       if (tpl.hasGST) valueRows.push(row('GST @ 5%', money(cc.gst)));
       valueRows.push(row('Grand Total', money(cc.grandTotal), true));
@@ -321,7 +325,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
         row('Plot Cost', money(cc.plotCost)),
         row('Plot — Down Payment', money(cc.plotDown)),
         row('Plot — Bank Contribution', money(cc.plotBank)),
-        row('Construction Cost', money(cc.constructionCost), true),
+        row('Construction Cost ( inc GST)', money(cc.constructionCost), true),
         row('Construction — Down Payment', money(cc.constrDown)),
         row('Construction — Bank Loan (installments)', money(cc.constrBank)),
       ];
@@ -494,7 +498,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
             <InputRow label="Club House" value={clubHouse} onChangeText={setClubHouse} />
           )}
           {t.hasAmenities && (
-            <CalcRow label={`Amenities (${t.amenitiesRate}/sqft)`} value={money(c.amenities)} />
+            <InputRow label="Amenities" value={amenities} onChangeText={setAmenities} />
           )}
 
           <CalcRow label="Total Base Price (A)" value={money(c.baseA)} strong />
@@ -516,7 +520,7 @@ const PaymentScheduleScreen = ({ route, navigation }) => {
           />
           <CalcRow label="Plot — Bank Contribution" value={money(c.plotBank)} />
 
-          <CalcRow label="Construction Cost" value={money(c.constructionCost)} strong />
+          <CalcRow label="Construction Cost ( inc GST)" value={money(c.constructionCost)} strong />
           <InputRow
             label="Construction — Down Payment"
             value={constrDown}

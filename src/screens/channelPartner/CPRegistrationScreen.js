@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, Platform, StatusBar, KeyboardAvoidingView, ScrollView } from 'react-native';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, StatusBar, KeyboardAvoidingView, ScrollView } from 'react-native';
+import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import { auth, db } from '../../../firebaseConfig';
 import { doc, setDoc } from 'firebase/firestore';
 import { useDialog } from '../../context/DialogContext';
@@ -20,28 +20,28 @@ const CPRegistrationScreen = ({ navigation }) => {
 
   const handleRegister = async () => {
     if (!name || !email || !phone || !company || !reraNumber || !panNumber || !address || !password || !confirmPassword) {
-      Alert.alert('Error', 'Please fill in all fields');
+      await alert({ title: 'Error', message: 'Please fill in all fields' });
       return;
     }
 
     // PAN format: 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F).
     if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber.trim().toUpperCase())) {
-      Alert.alert('Error', 'Please enter a valid PAN number (e.g. ABCDE1234F)');
+      await alert({ title: 'Error', message: 'Please enter a valid PAN number (e.g. ABCDE1234F)' });
       return;
     }
 
     if (password !== confirmPassword) {
-      Alert.alert('Error', 'Passwords do not match');
+      await alert({ title: 'Error', message: 'Passwords do not match' });
       return;
     }
 
     if (password.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters');
+      await alert({ title: 'Error', message: 'Password must be at least 6 characters' });
       return;
     }
 
     if (phone.length < 10) {
-      Alert.alert('Error', 'Please enter a valid phone number');
+      await alert({ title: 'Error', message: 'Please enter a valid phone number' });
       return;
     }
 
@@ -72,14 +72,31 @@ const CPRegistrationScreen = ({ navigation }) => {
       });
 
       console.log('Channel Partner created successfully');
+
+      // Creating the auth user auto-signed them in, which makes AuthContext try
+      // to resolve a role before this channelPartners doc is visible. Sign out so
+      // the account is detected cleanly (as a Channel Partner) on the next login,
+      // and so the navigator returns to the auth stack where CPLogin still exists.
+      await signOut(auth);
+
       await alert({
         title: 'Registration Successful',
-        message: 'Your Channel Partner account has been created. Please wait for admin approval before you can submit leads.',
+        message: 'Your Channel Partner account has been created. Please log in and wait for admin approval before you can submit leads.',
       });
       navigation.replace('CPLogin');
     } catch (error) {
       console.error('Registration error:', error);
-      Alert.alert('Registration Error', error.message);
+      let message = error.message || 'Something went wrong. Please try again.';
+      if (error.code === 'auth/email-already-in-use') {
+        message = 'An account with this email already exists. Please log in instead, or use a different email.';
+      } else if (error.code === 'auth/invalid-email') {
+        message = 'That email address is not valid. Please check and try again.';
+      } else if (error.code === 'auth/weak-password') {
+        message = 'Password is too weak. Please use at least 6 characters.';
+      } else if (error.code === 'auth/network-request-failed') {
+        message = 'Network error. Please check your connection and try again.';
+      }
+      await alert({ title: 'Registration Error', message });
     } finally {
       setLoading(false);
     }

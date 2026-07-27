@@ -27,18 +27,33 @@ const ensureCanonicalUserDoc = async (currentUser) => {
   const legacy = await getDocs(query(collection(db, 'users'), where('uid', '==', uid)));
   const legacyData = legacy.empty ? null : legacy.docs[0].data();
 
+  // No canonical doc AND no legacy doc → this auth account was never provisioned
+  // as internal team. It's a Channel Partner mid-registration (its
+  // channelPartners/{uid} doc isn't visible yet) or an account created outside the
+  // Register flow. Do NOT auto-create an Admin users doc — defaulting unknown users
+  // to Admin is a privilege-escalation risk. Resolve to a null role and let the
+  // navigator surface an "unprovisioned" state. Existing users are unaffected:
+  // anyone who has logged in before already has a persisted users doc, handled by
+  // the canonicalSnap.exists() branch above.
+  if (!legacyData) {
+    return { id: uid, role: null, unprovisioned: true };
+  }
+
+  // Migrate a legacy random-id doc to the canonical users/{uid} path, preserving
+  // its stored role. If a legacy doc somehow has no role, leave it null rather than
+  // inventing Admin.
   const data = {
     totalLeadsAssigned: 0,
     leadsClosed: 0,
     leadsWon: 0,
     leadsLost: 0,
-    ...(legacyData || {}),
+    ...legacyData,
     uid,
     email: currentUser.email,
-    name: legacyData?.name || currentUser.email?.split('@')[0] || 'Admin',
-    role: legacyData?.role || 'Admin',
+    name: legacyData.name || currentUser.email?.split('@')[0] || 'User',
+    role: legacyData.role || null,
   };
-  if (!legacyData?.createdAt) data.createdAt = new Date();
+  if (!legacyData.createdAt) data.createdAt = new Date();
 
   await setDoc(canonicalRef, data, { merge: true });
   return { id: uid, ...data };

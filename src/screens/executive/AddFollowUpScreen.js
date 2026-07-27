@@ -11,6 +11,7 @@ const AddFollowUpScreen = ({ route, navigation }) => {
   const { select } = useDialog();
   const [loading, setLoading] = useState(false);
   const [isDatePickerVisible, setDatePickerVisible] = useState(false);
+  const [androidMode, setAndroidMode] = useState(null); // 'date' -> 'time' sequence on Android
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [formData, setFormData] = useState({
     type: FOLLOW_UP_TYPES.CALL,
@@ -49,21 +50,35 @@ const AddFollowUpScreen = ({ route, navigation }) => {
 
   const showDatePicker = () => {
     setSelectedDate(formData.nextFollowUpDate ? new Date(formData.nextFollowUpDate) : new Date());
-    setDatePickerVisible(true);
+    if (Platform.OS === 'android') {
+      setAndroidMode('date'); // pick date first, then time (Android has no combined dialog)
+    } else {
+      setDatePickerVisible(true);
+    }
   };
 
-  const onChangeDate = (event, date) => {
-    if (Platform.OS === 'android') {
-      // Android shows a native dialog; close it and commit the chosen date
-      setDatePickerVisible(false);
-      if (event.type === 'set' && date) {
-        setSelectedDate(date);
-        setFormData((prev) => ({ ...prev, nextFollowUpDate: date.toISOString() }));
-      }
-    } else if (date) {
-      // iOS picker is inline; just track the selection until the user taps Done
-      setSelectedDate(date);
+  // Android shows two sequential native dialogs: pick the date, then the time.
+  const onAndroidChange = (event, picked) => {
+    if (event.type !== 'set' || !picked) {
+      setAndroidMode(null);
+      return;
     }
+    if (androidMode === 'date') {
+      const d = new Date(selectedDate);
+      d.setFullYear(picked.getFullYear(), picked.getMonth(), picked.getDate());
+      setSelectedDate(d);
+      setAndroidMode('time');
+    } else {
+      const d = new Date(selectedDate);
+      d.setHours(picked.getHours(), picked.getMinutes(), 0, 0);
+      setAndroidMode(null);
+      setFormData((prev) => ({ ...prev, nextFollowUpDate: d.toISOString() }));
+    }
+  };
+
+  // iOS inline picker updates the working value until the user taps Done.
+  const onIosChange = (event, picked) => {
+    if (picked) setSelectedDate(picked);
   };
 
   const confirmIosDate = () => {
@@ -74,22 +89,21 @@ const AddFollowUpScreen = ({ route, navigation }) => {
   const isWeb = Platform.OS === 'web';
 
   // On web, @react-native-community/datetimepicker isn't supported, so we use the
-  // browser's native <input type="date">. Value/min are 'YYYY-MM-DD' strings.
-  // IMPORTANT: format from LOCAL date parts, not toISOString() (UTC), otherwise
-  // timezones ahead of UTC (e.g. IST) show the previous day.
-  const formatLocalDate = (d) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+  // browser's native <input type="datetime-local">. Value/min are
+  // 'YYYY-MM-DDTHH:mm' strings in LOCAL time. IMPORTANT: format from LOCAL parts,
+  // not toISOString() (UTC), otherwise timezones ahead of UTC (e.g. IST) shift the
+  // day/time. `new Date('YYYY-MM-DDTHH:mm')` parses back as local time.
+  const toDatetimeLocalValue = (d) => {
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
   };
-  const toDateInputValue = (iso) => (iso ? formatLocalDate(new Date(iso)) : '');
-  const todayInputValue = formatLocalDate(new Date());
+  const toDateInputValue = (iso) => (iso ? toDatetimeLocalValue(new Date(iso)) : '');
+  const nowInputValue = toDatetimeLocalValue(new Date());
   const onWebDateChange = (e) => {
     const val = e.target.value;
     setFormData((prev) => ({
       ...prev,
-      nextFollowUpDate: val ? new Date(val + 'T00:00:00').toISOString() : '',
+      nextFollowUpDate: val ? new Date(val).toISOString() : '',
     }));
   };
 
@@ -121,11 +135,11 @@ const AddFollowUpScreen = ({ route, navigation }) => {
 
         {isWeb ? (
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Next Follow-up Date</Text>
+            <Text style={styles.label}>Next Follow-up Date & Time</Text>
             <input
-              type="date"
+              type="datetime-local"
               value={toDateInputValue(formData.nextFollowUpDate)}
-              min={todayInputValue}
+              min={nowInputValue}
               onChange={onWebDateChange}
               style={{
                 padding: 12,
@@ -140,12 +154,12 @@ const AddFollowUpScreen = ({ route, navigation }) => {
           </View>
         ) : (
           <TouchableOpacity style={styles.pickerContainer} onPress={showDatePicker}>
-            <Text style={styles.label}>Next Follow-up Date</Text>
+            <Text style={styles.label}>Next Follow-up Date & Time</Text>
             <View style={styles.pickerValue}>
               <Text style={styles.pickerText}>
                 {formData.nextFollowUpDate
-                  ? new Date(formData.nextFollowUpDate).toLocaleDateString()
-                  : 'Select date...'}
+                  ? new Date(formData.nextFollowUpDate).toLocaleString()
+                  : 'Select date & time...'}
               </Text>
               <Ionicons name="calendar" size={20} color="#666" />
             </View>
@@ -172,13 +186,13 @@ const AddFollowUpScreen = ({ route, navigation }) => {
         </TouchableOpacity>
       </View>
 
-      {Platform.OS === 'android' && isDatePickerVisible && (
+      {Platform.OS === 'android' && androidMode && (
         <DateTimePicker
           value={selectedDate}
-          mode="date"
+          mode={androidMode}
           display="default"
-          minimumDate={new Date()}
-          onChange={onChangeDate}
+          minimumDate={androidMode === 'date' ? new Date() : undefined}
+          onChange={onAndroidChange}
         />
       )}
 
@@ -190,14 +204,14 @@ const AddFollowUpScreen = ({ route, navigation }) => {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Select Follow-up Date</Text>
+            <Text style={styles.modalTitle}>Select Follow-up Date & Time</Text>
 
             <DateTimePicker
               value={selectedDate}
-              mode="date"
+              mode="datetime"
               display="inline"
               minimumDate={new Date()}
-              onChange={onChangeDate}
+              onChange={onIosChange}
               style={styles.iosPicker}
             />
 

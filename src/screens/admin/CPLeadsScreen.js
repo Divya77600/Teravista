@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { db } from '../../../firebaseConfig';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
 import { getAllUsers, assignCPLeadToExecutive, deleteCPLead } from '../../services/firestoreService';
+import { formatVisitDateTime } from '../../constants/constants';
 import { useDialog } from '../../context/DialogContext';
 
 const PAGE_SIZE = 10;
@@ -234,11 +235,13 @@ const CPLeadsScreen = ({ navigation, route }) => {
         </View>
       </View>
 
-      {item.status === 'Site Visit' && !!item.nextFollowUp && (
+      {item.status === 'Site Visit' && !!(item.siteVisitAt || item.nextFollowUp) && (
         <View style={styles.visitDateRow}>
           <Ionicons name="location" size={15} color="#FF2D55" />
           <Text style={styles.visitDateText}>
-            Visit Date: {new Date(item.nextFollowUp).toLocaleDateString()}
+            Visit: {item.siteVisitAt
+              ? formatVisitDateTime(item.siteVisitAt)
+              : new Date(item.nextFollowUp).toLocaleDateString()}
           </Text>
         </View>
       )}

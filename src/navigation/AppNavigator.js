@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, View, ActivityIndicator } from 'react-native';
+import { Platform, View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -121,7 +121,7 @@ const CPTabs = () => (
 );
 
 const AppNavigator = () => {
-  const { user, userRole, loading } = useAuth();
+  const { user, userRole, loading, logout } = useAuth();
 
   console.log('AppNavigator - user:', user);
   console.log('AppNavigator - userRole:', userRole);
@@ -131,6 +131,29 @@ const AppNavigator = () => {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f5f5f5' }}>
         <ActivityIndicator size="large" color="#007AFF" />
+      </View>
+    );
+  }
+
+  // Signed in but no role resolved — the account exists in Firebase Auth but has
+  // no users/{uid} or channelPartners/{uid} record (e.g. a Channel Partner still
+  // awaiting its doc, or an account created outside the registration flows). Show
+  // a neutral state with a way out instead of defaulting into any dashboard.
+  if (user && !userRole) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f5f5f5', padding: 24 }}>
+        <Text style={{ fontSize: 18, fontWeight: '600', color: '#333', textAlign: 'center', marginBottom: 8 }}>
+          Account not set up
+        </Text>
+        <Text style={{ fontSize: 14, color: '#666', textAlign: 'center', marginBottom: 24 }}>
+          Your account isn't provisioned yet. Please log in again, or contact an administrator if this continues.
+        </Text>
+        <TouchableOpacity
+          onPress={logout}
+          style={{ backgroundColor: '#007AFF', paddingVertical: 12, paddingHorizontal: 32, borderRadius: 10 }}
+        >
+          <Text style={{ color: '#fff', fontSize: 16, fontWeight: 'bold' }}>Log Out</Text>
+        </TouchableOpacity>
       </View>
     );
   }

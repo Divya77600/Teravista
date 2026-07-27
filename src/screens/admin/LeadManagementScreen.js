@@ -1,17 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, StatusBar, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { getAllLeads, deleteLead, assignLeadToExecutive, getAllUsers, subscribeToAllLeads } from '../../services/firestoreService';
+import { getAllLeads, deleteLead, deleteCPLead, assignLeadToExecutive, assignCPLeadToExecutive, getAllUsers, subscribeToAllLeads } from '../../services/firestoreService';
 import { syncLeadsFromGoogleSheet, syncLeadsToFirestore } from '../../services/googleSheetsService';
-import { LEAD_STATUS, getLeadStatusColor } from '../../constants/constants';
+import { LEAD_STATUS, getLeadStatusColor, formatVisitDateTime } from '../../constants/constants';
 import { exportLeadsToCsv } from '../../utils/exportLeads';
 import { useDialog } from '../../context/DialogContext';
 
 const PAGE_SIZE = 10;
 
 const LeadManagementScreen = ({ navigation, route }) => {
-  const { executiveId, executiveName, presetStatus, assignmentFilter, filterTitle } = route.params || {};
+  const { executiveId, executiveName, presetStatus, assignmentFilter, filterTitle, execFilter } = route.params || {};
   const isDrillDown = !!(executiveId || presetStatus || assignmentFilter);
   const { confirm, select, alert } = useDialog();
   const [leads, setLeads] = useState([]);
@@ -27,10 +27,43 @@ const LeadManagementScreen = ({ navigation, route }) => {
   const [sheetModalVisible, setSheetModalVisible] = useState(false);
   const [sheetUrl, setSheetUrl] = useState('');
 
+  // Helper to convert various timestamp formats to milliseconds
+  const toMillis = (value) => {
+    if (!value) return 0;
+    if (typeof value.toDate === 'function') return value.toDate().getTime();
+    if (typeof value.seconds === 'number') return value.seconds * 1000;
+    const t = new Date(value).getTime();
+    return isNaN(t) ? 0 : t;
+  };
+
+  // Get window start time based on filter
+  const getWindowStartMs = (filter) => {
+    if (!filter || filter === 'All') return null;
+    const now = new Date();
+    const start = new Date(now);
+    switch (filter) {
+      case 'Today':
+        start.setHours(0, 0, 0, 0);
+        break;
+      case 'This Week':
+        start.setDate(now.getDate() - now.getDay());
+        start.setHours(0, 0, 0, 0);
+        break;
+      case 'This Month':
+        start.setDate(1);
+        start.setHours(0, 0, 0, 0);
+        break;
+      default:
+        return null;
+    }
+    return start.getTime();
+  };
+
   // Live subscription to all leads. New leads (including Google Sheet imports)
   // appear instantly, without needing to re-open the screen or pull to refresh.
   useEffect(() => {
     setLoading(true);
+    const windowStartMs = getWindowStartMs(execFilter);
     const applyScope = (leadsData) => {
       let filteredData = executiveId
         ? leadsData.filter(lead => lead.assignedTo === executiveId)
@@ -40,12 +73,16 @@ const LeadManagementScreen = ({ navigation, route }) => {
       } else if (assignmentFilter === 'unassigned') {
         filteredData = filteredData.filter(lead => !lead.assignedTo);
       }
+      // Apply time filter if specified
+      if (windowStartMs != null) {
+        filteredData = filteredData.filter(lead => toMillis(lead.createdAt) >= windowStartMs);
+      }
       setLeads(filteredData);
       setLoading(false);
     };
     const unsubscribe = subscribeToAllLeads(applyScope);
     return unsubscribe;
-  }, [executiveId, assignmentFilter]);
+  }, [executiveId, assignmentFilter, execFilter]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -106,7 +143,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
     setCurrentPage(1); // reset to first page whenever filters change
   };
 
-  const handleDeleteLead = async (leadId) => {
+  const handleDeleteLead = async (lead) => {
     const ok = await confirm({
       title: 'Delete Lead',
       message: 'Are you sure you want to delete this lead?',
@@ -115,7 +152,14 @@ const LeadManagementScreen = ({ navigation, route }) => {
     });
     if (!ok) return;
     try {
-      await deleteLead(leadId);
+      // Channel-partner leads live in the cpLeads collection and keep the CP's
+      // submitted-lead counter in sync; route them to the dedicated delete so
+      // the count doesn't drift. Direct leads go through the normal delete.
+      if (lead.source === 'channelPartner') {
+        await deleteCPLead(lead.id);
+      } else {
+        await deleteLead(lead.id);
+      }
       Alert.alert('Success', 'Lead deleted successfully');
     } catch (error) {
       Alert.alert('Error', 'Failed to delete lead');
@@ -188,7 +232,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
     }
   };
 
-  const handleAssignLead = async (leadId) => {
+  const handleAssignLead = async (lead) => {
     if (executives.length === 0) {
       Alert.alert('No Executives', 'No executives available to assign');
       return;
@@ -202,8 +246,14 @@ const LeadManagementScreen = ({ navigation, route }) => {
 
     const exec = executives.find(e => e.uid === uid);
     try {
-      // Use the executive's UID instead of document ID for assignment
-      await assignLeadToExecutive(leadId, uid);
+      // Channel-partner leads live in the cpLeads collection; route them to the
+      // matching assign function so we don't try to update a non-existent
+      // leads/{id} doc. Use the executive's UID, not the document ID.
+      if (lead.source === 'channelPartner') {
+        await assignCPLeadToExecutive(lead.id, uid);
+      } else {
+        await assignLeadToExecutive(lead.id, uid);
+      }
       Alert.alert('Success', `Lead assigned to ${exec?.name || 'executive'}`);
     } catch (error) {
       console.error('Error assigning lead:', error);
@@ -235,10 +285,18 @@ const LeadManagementScreen = ({ navigation, route }) => {
     if (uid == null) return;
 
     const exec = executives.find((e) => e.uid === uid);
+    // Look up each selected lead so we can route CP leads to the cpLeads
+    // collection instead of leads/{id} (which would throw "No document").
+    const leadsById = new Map(leads.map((l) => [l.id, l]));
     let ok = 0;
     for (const id of selectedIds) {
       try {
-        await assignLeadToExecutive(id, uid);
+        const lead = leadsById.get(id);
+        if (lead?.source === 'channelPartner') {
+          await assignCPLeadToExecutive(id, uid);
+        } else {
+          await assignLeadToExecutive(id, uid);
+        }
         ok += 1;
       } catch (error) {
         console.error('Error assigning lead:', id, error);
@@ -252,6 +310,14 @@ const LeadManagementScreen = ({ navigation, route }) => {
   };
 
   const getStatusColor = getLeadStatusColor;
+
+  // uid -> executive name, so lead cards can show who a lead is assigned to.
+  // Works for direct and CP leads alike (both store the executive uid in assignedTo).
+  const execNameByUid = useMemo(() => {
+    const map = {};
+    executives.forEach((e) => { if (e.uid) map[e.uid] = e.name; });
+    return map;
+  }, [executives]);
 
   const renderLeadItem = ({ item }) => (
     <TouchableOpacity
@@ -274,6 +340,12 @@ const LeadManagementScreen = ({ navigation, route }) => {
         <View style={styles.leadInfo}>
           <Text style={styles.leadName}>{item.name}</Text>
           <Text style={styles.leadContact}>{item.email} • {item.phone}</Text>
+          {item.source === 'channelPartner' && (
+            <View style={styles.cpBadge}>
+              <Ionicons name="people" size={12} color="#34C759" />
+              <Text style={styles.cpBadgeText}>CP: {item.channelPartnerName || 'Channel Partner'}</Text>
+            </View>
+          )}
         </View>
         <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) }]}>
           <Text style={styles.statusText}>{item.status}</Text>
@@ -289,19 +361,35 @@ const LeadManagementScreen = ({ navigation, route }) => {
           <Ionicons name="cash" size={16} color="#666" />
           <Text style={styles.detailText}>{item.budget || 'Not specified'}</Text>
         </View>
-        <View style={styles.detailItem}>
-          <Ionicons name="person" size={16} color="#666" />
-          <Text style={styles.detailText}>
-            {item.assignedTo ? 'Assigned' : 'Unassigned'}
-          </Text>
-        </View>
       </View>
 
-      {item.status === 'Site Visit' && !!item.nextFollowUp && (
+      <View style={styles.assignedRow}>
+        <Ionicons
+          name={item.assignedTo ? 'person' : 'person-outline'}
+          size={15}
+          color={item.assignedTo ? '#007AFF' : '#999'}
+        />
+        <Text style={[styles.assignedText, !item.assignedTo && styles.assignedTextMuted]}>
+          {item.assignedTo
+            ? `Assigned To - ${execNameByUid[item.assignedTo] || 'Unknown'}`
+            : 'Unassigned'}
+        </Text>
+      </View>
+
+      {item.source === 'channelPartner' && !!item.channelPartnerCompany && (
+        <View style={styles.cpCompanyRow}>
+          <Ionicons name="business" size={15} color="#34C759" />
+          <Text style={styles.cpCompanyText}>CP - {item.channelPartnerCompany}</Text>
+        </View>
+      )}
+
+      {item.status === 'Site Visit' && !!(item.siteVisitAt || item.nextFollowUp) && (
         <View style={styles.visitDateRow}>
           <Ionicons name="location" size={15} color="#FF2D55" />
           <Text style={styles.visitDateText}>
-            Visit Date: {new Date(item.nextFollowUp).toLocaleDateString()}
+            Visit: {item.siteVisitAt
+              ? formatVisitDateTime(item.siteVisitAt)
+              : new Date(item.nextFollowUp).toLocaleDateString()}
           </Text>
         </View>
       )}
@@ -322,7 +410,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
           style={styles.actionButton}
           onPress={(e) => {
             e.stopPropagation();
-            handleAssignLead(item.id);
+            handleAssignLead(item);
           }}
         >
           <Ionicons 
@@ -337,7 +425,7 @@ const LeadManagementScreen = ({ navigation, route }) => {
           style={styles.actionButton}
           onPress={(e) => {
             e.stopPropagation();
-            handleDeleteLead(item.id);
+            handleDeleteLead(item);
           }}
         >
           <Ionicons name="trash-outline" size={20} color="#FF3B30" />
@@ -812,6 +900,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666',
   },
+  cpBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F8EE',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginTop: 4,
+    alignSelf: 'flex-start',
+  },
+  cpBadgeText: {
+    fontSize: 11,
+    color: '#34C759',
+    marginLeft: 4,
+    fontWeight: '600',
+  },
   statusBadge: {
     paddingHorizontal: 12,
     paddingVertical: 4,
@@ -845,6 +949,31 @@ const styles = StyleSheet.create({
   visitDateText: {
     fontSize: 13,
     color: '#FF2D55',
+    fontWeight: '600',
+  },
+  assignedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 4,
+  },
+  assignedText: {
+    fontSize: 13,
+    color: '#007AFF',
+    fontWeight: '600',
+  },
+  assignedTextMuted: {
+    color: '#999',
+  },
+  cpCompanyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 4,
+  },
+  cpCompanyText: {
+    fontSize: 13,
+    color: '#34C759',
     fontWeight: '600',
   },
   leadActions: {

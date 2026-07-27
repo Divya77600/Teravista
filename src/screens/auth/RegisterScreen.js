@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, Image, Platform, StatusBar } from 'react-native';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import { auth } from '../../../firebaseConfig';
 import { createUser } from '../../services/firestoreService';
 import { USER_ROLES } from '../../constants/constants';
@@ -47,7 +47,14 @@ const RegisterScreen = ({ navigation }) => {
       });
 
       console.log('User created successfully with role:', role);
-      Alert.alert('Success', 'Registration successful!');
+
+      // Creating the auth user auto-signed them in before this users/{uid} doc is
+      // visible to AuthContext. Sign out so the role is resolved cleanly on the
+      // next login, then send them to the Login screen.
+      await signOut(auth);
+
+      Alert.alert('Success', 'Registration successful! Please log in.');
+      navigation.navigate('Login');
     } catch (error) {
       Alert.alert('Registration Error', error.message);
     } finally {

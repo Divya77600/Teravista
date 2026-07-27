@@ -24,6 +24,22 @@ export const LEAD_STATUS_COLORS = {
 
 export const getLeadStatusColor = (status) => LEAD_STATUS_COLORS[status] || '#999';
 
+// Format a stored Site-Visit datetime (ISO string or Firestore Timestamp) as
+// "12 Aug 2026, 3:30 PM". Returns '' for missing/invalid values so callers can
+// guard with a simple falsy check.
+export const formatVisitDateTime = (value) => {
+  if (!value) return '';
+  const d = typeof value?.toDate === 'function' ? value.toDate() : new Date(value);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString([], {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
 export const USER_ROLES = {
   ADMIN: 'Admin',
   EXECUTIVE: 'Executive'

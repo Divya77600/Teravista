@@ -13,7 +13,8 @@ import {
   onSnapshot,
   serverTimestamp,
   arrayUnion,
-  setDoc
+  setDoc,
+  increment
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { sendLeadAssignedPush } from './pushSender';
@@ -254,18 +255,51 @@ export const getAssignedLeads = async (executiveId) => {
 };
 
 // Real-time subscription to all leads (admin views). Calls `callback(leads)`
-// on every change and returns an unsubscribe function.
+// on every change and returns an unsubscribe function. Includes both direct leads
+// and Channel Partner leads.
 export const subscribeToAllLeads = (callback) => {
-  const q = query(collection(db, 'leads'));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const leads = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      leads.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-      callback(leads);
+  let direct = [];
+  let cp = [];
+  const emit = () => {
+    const all = [...direct, ...cp];
+    all.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    callback(all);
+  };
+  
+  const unsubDirect = onSnapshot(
+    query(collection(db, 'leads')),
+    (snap) => { 
+      direct = snap.docs.map(d => ({ id: d.id, ...d.data(), source: 'direct' })); 
+      emit(); 
     },
-    (error) => console.error('subscribeToAllLeads error:', error)
+    (error) => console.error('subscribeToAllLeads(leads) error:', error)
   );
+  
+  const unsubCp = onSnapshot(
+    query(collection(db, 'cpLeads')),
+    (snap) => {
+      cp = snap.docs.map(d => ({
+        id: d.id,
+        ...d.data(),
+        source: 'channelPartner',
+        name: d.data().leadName,
+        email: d.data().leadEmail,
+        phone: d.data().leadPhone,
+        budget: d.data().budget,
+        projectInterest: d.data().projectInterest,
+        address: d.data().address,
+        notes: d.data().notes,
+        status: d.data().status,
+        assignedTo: d.data().assignedTo,
+        createdAt: d.data().createdAt,
+        updatedAt: d.data().updatedAt
+      }));
+      emit();
+    },
+    (error) => console.error('subscribeToAllLeads(cpLeads) error:', error)
+  );
+  
+  return () => { unsubDirect(); unsubCp(); };
 };
 
 // Real-time subscription to an executive's leads (direct + Channel Partner).
@@ -390,6 +424,10 @@ export const updateCPLead = async (leadId, leadData) => {
     
     await updateDoc(leadRef, {
       ...leadData,
+      // Keep both: `lastUpdated` for back-compat, `updatedAt` so the admin
+      // dashboard's time-windowed Won/Site-Visit aggregation (which reads
+      // updatedAt, like direct leads) counts CP leads too.
+      updatedAt: serverTimestamp(),
       lastUpdated: serverTimestamp()
     });
 
@@ -464,6 +502,7 @@ export const assignCPLeadToExecutive = async (leadId, executiveId) => {
     await updateDoc(leadRef, {
       assignedTo: executiveId,
       assignedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
       lastUpdated: serverTimestamp()
     });
 
@@ -506,13 +545,42 @@ export const deleteLead = async (leadId) => {
 
 export const deleteCPLead = async (leadId) => {
   try {
-    // Grab the phone first so we can free its dedup-index entry after deleting.
+    // Grab the phone and channelPartnerId before deleting so we can clean up.
     const snap = await getDoc(doc(db, 'cpLeads', leadId));
     const phone = snap.exists() ? snap.data().leadPhone : null;
+    const channelPartnerId = snap.exists() ? snap.data().channelPartnerId : null;
+    
     await deleteDoc(doc(db, 'cpLeads', leadId));
+    
+    // Clean up dedup index
     if (phone) await removeLeadIndex(phone);
+    
+    // Decrement the CP's totalLeadsSubmitted counter
+    if (channelPartnerId) {
+      await updateDoc(doc(db, 'channelPartners', channelPartnerId), {
+        totalLeadsSubmitted: increment(-1)
+      }).catch((e) => console.log('Failed to decrement totalLeadsSubmitted:', e?.message));
+    }
   } catch (error) {
     console.error('Error deleting CP lead:', error);
+    throw error;
+  }
+};
+
+// Recalculate totalLeadsSubmitted for a specific CP based on actual cpLeads in database
+export const recalculateCPLeadCount = async (channelPartnerId) => {
+  try {
+    const cpSnapshot = await getDocs(query(collection(db, 'cpLeads'), where('channelPartnerId', '==', channelPartnerId)));
+    const actualCount = cpSnapshot.docs.length;
+    
+    await updateDoc(doc(db, 'channelPartners', channelPartnerId), {
+      totalLeadsSubmitted: actualCount
+    });
+    
+    console.log(`Recalculated lead count for CP ${channelPartnerId}: ${actualCount}`);
+    return actualCount;
+  } catch (error) {
+    console.error('Error recalculating CP lead count:', error);
     throw error;
   }
 };
@@ -641,7 +709,7 @@ export const updateUserRole = async (userId, role) => {
   }
 };
 
-export const getAllUsers = async () => {
+export const getAllUsers = async (windowStartMs = null) => {
   try {
     const q = query(collection(db, 'users'), where('role', '==', 'Executive'));
     const snapshot = await getDocs(q);
@@ -680,16 +748,38 @@ export const getAllUsers = async () => {
         }
 
         const allAssignedLeads = [...directLeads, ...cpLeads];
-        const assignedCount = allAssignedLeads.length;
+        
+        // CP leads carry different timestamp fields than direct leads, so read
+        // both: assignment time is `assignedAt` (falls back to createdAt), and
+        // the status-change time is `updatedAt` (falls back to `lastUpdated`,
+        // which is what older CP leads recorded). This keeps CP leads in the
+        // Assigned / Won / Site-Visit counts under Today/Week/Month filters.
+        const assignedAtMs = (lead) => toMillis(lead.assignedAt || lead.createdAt);
+        const changedAtMs = (lead) => toMillis(lead.updatedAt || lead.lastUpdated);
+
+        // Filter leads by time window if specified (for Assigned count)
+        const filteredLeads = windowStartMs == null
+          ? allAssignedLeads
+          : allAssignedLeads.filter(lead => assignedAtMs(lead) >= windowStartMs);
+
+        const assignedCount = filteredLeads.length;
         console.log('Executive', user.name, 'has', assignedCount, 'assigned leads (incl. CP)');
 
-        // Closed = Won or Lost (filter in JS to avoid a composite index).
-        const closedCount = allAssignedLeads.filter(lead => lead.status === 'Won' || lead.status === 'Lost').length;
+        // Won = only Won leads, filtered by when status was changed
+        const wonLeads = allAssignedLeads.filter(lead => lead.status === 'Won');
+        const wonCount = windowStartMs == null
+          ? wonLeads.length
+          : wonLeads.filter(lead => changedAtMs(lead) >= windowStartMs).length;
+
         // Site Visits = number of the executive's leads currently at the
-        // "Site Visit" status (taken from status, not from follow-up type).
-        const siteVisitCount = allAssignedLeads.filter(lead => lead.status === 'Site Visit').length;
-        // Collect the timestamps of "Call" follow-ups so the dashboard can filter
-        // call activity by Today / This Week / This Month.
+        // "Site Visit" status, filtered by when status was changed
+        const siteVisitLeads = allAssignedLeads.filter(lead => lead.status === 'Site Visit');
+        const siteVisitCount = windowStartMs == null
+          ? siteVisitLeads.length
+          : siteVisitLeads.filter(lead => changedAtMs(lead) >= windowStartMs).length;
+        // Collect the timestamps of "Call" follow-ups from ALL assigned leads
+        // (not filtered by lead creation time) so the dashboard can filter
+        // call activity by Today / This Week / This Month based on follow-up timestamp.
         const callEvents = [];
         allAssignedLeads.forEach(lead => {
           (lead.followUpHistory || []).forEach(f => {
@@ -701,7 +791,7 @@ export const getAllUsers = async () => {
         return {
           ...user,
           totalLeadsAssigned: assignedCount,
-          leadsClosed: closedCount,
+          leadsWon: wonCount,
           callsMade: callEvents.length,
           siteVisits: siteVisitCount,
           callEvents
@@ -712,7 +802,7 @@ export const getAllUsers = async () => {
       }
     }));
     
-    console.log('Fetched executives with actual counts:', usersWithActualCounts.map(u => ({ name: u.name, totalLeadsAssigned: u.totalLeadsAssigned, leadsClosed: u.leadsClosed })));
+    console.log('Fetched executives with actual counts:', usersWithActualCounts.map(u => ({ name: u.name, totalLeadsAssigned: u.totalLeadsAssigned, leadsWon: u.leadsWon })));
     return usersWithActualCounts;
   } catch (error) {
     console.error('Error getting all users:', error);
@@ -764,21 +854,34 @@ export const addDocumentToLead = async (leadId, documentData) => {
 // Report Services
 export const getLeadStatistics = async () => {
   try {
+    // Get direct leads
     const snapshot = await getDocs(collection(db, 'leads'));
     const leads = snapshot.docs.map(doc => doc.data());
     
+    // Get CP leads
+    let cpLeads = [];
+    try {
+      const cpSnapshot = await getDocs(collection(db, 'cpLeads'));
+      cpLeads = cpSnapshot.docs.map(doc => doc.data());
+    } catch (e) {
+      console.log('cpLeads aggregation skipped for statistics:', e?.message);
+    }
+    
+    // Combine both lead types
+    const allLeads = [...leads, ...cpLeads];
+    
     const stats = {
-      total: leads.length,
-      new: leads.filter(l => l.status === 'New').length,
-      hot: leads.filter(l => l.status === 'Hot').length,
-      cold: leads.filter(l => l.status === 'Cold').length,
-      warm: leads.filter(l => l.status === 'Warm').length,
-      siteVisit: leads.filter(l => l.status === 'Site Visit').length,
-      rnr: leads.filter(l => l.status === 'RNR').length,
-      won: leads.filter(l => l.status === 'Won').length,
-      lost: leads.filter(l => l.status === 'Lost').length,
-      assigned: leads.filter(l => l.assignedTo).length,
-      unassigned: leads.filter(l => !l.assignedTo).length
+      total: allLeads.length,
+      new: allLeads.filter(l => l.status === 'New').length,
+      hot: allLeads.filter(l => l.status === 'Hot').length,
+      cold: allLeads.filter(l => l.status === 'Cold').length,
+      warm: allLeads.filter(l => l.status === 'Warm').length,
+      siteVisit: allLeads.filter(l => l.status === 'Site Visit').length,
+      rnr: allLeads.filter(l => l.status === 'RNR').length,
+      won: allLeads.filter(l => l.status === 'Won').length,
+      lost: allLeads.filter(l => l.status === 'Lost').length,
+      assigned: allLeads.filter(l => l.assignedTo).length,
+      unassigned: allLeads.filter(l => !l.assignedTo).length
     };
     
     return stats;

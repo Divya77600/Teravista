@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, Linking, Platform, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
 import { getLead, updateLead, getCPLead, updateCPLead } from '../../services/firestoreService';
-import { LEAD_STATUS, getLeadStatusColor } from '../../constants/constants';
+import { LEAD_STATUS, getLeadStatusColor, formatVisitDateTime } from '../../constants/constants';
 
 const LeadDetailScreen = ({ route, navigation }) => {
   const { leadId, leadData } = route.params;
@@ -13,6 +14,12 @@ const LeadDetailScreen = ({ route, navigation }) => {
   const { confirm } = useDialog();
   const [lead, setLead] = useState(leadData || null);
   const [loading, setLoading] = useState(!leadData);
+  // Site-Visit date+time capture. `siteVisitDate` is the working value; the
+  // iOS/web modal is driven by `siteVisitPickerVisible`, and Android uses the
+  // two native dialogs sequentially via `androidVisitMode` ('date' -> 'time').
+  const [siteVisitDate, setSiteVisitDate] = useState(new Date());
+  const [siteVisitPickerVisible, setSiteVisitPickerVisible] = useState(false);
+  const [androidVisitMode, setAndroidVisitMode] = useState(null);
 
   // Reload the lead every time the screen regains focus (e.g. after adding a
   // follow-up) so the follow-up history and status stay up to date.
@@ -58,25 +65,80 @@ const LeadDetailScreen = ({ route, navigation }) => {
     }
   };
 
+  // Persist a status change (plus any extra fields) to the correct collection —
+  // cpLeads for Channel Partner leads, leads otherwise — and update local state.
+  const commitStatus = async (newStatus, extra = {}) => {
+    try {
+      const payload = { status: newStatus, ...extra };
+      if (lead.source === 'channelPartner') {
+        await updateCPLead(leadId, payload);
+      } else {
+        await updateLead(leadId, payload);
+      }
+      setLead({ ...lead, ...payload });
+      Alert.alert('Success', 'Status updated successfully');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to update status');
+    }
+  };
+
   const handleStatusChange = async (newStatus) => {
+    // Site Visit needs a scheduled date + time — open the picker instead of the
+    // plain confirm. Applies to both direct and CP leads. Cancelling aborts the
+    // status change (nothing is saved).
+    if (newStatus === LEAD_STATUS.SITE_VISIT) {
+      const initial = lead.siteVisitAt ? new Date(lead.siteVisitAt) : new Date();
+      setSiteVisitDate(isNaN(initial.getTime()) ? new Date() : initial);
+      if (Platform.OS === 'android') {
+        setAndroidVisitMode('date');
+      } else {
+        setSiteVisitPickerVisible(true);
+      }
+      return;
+    }
+
     const ok = await confirm({
       title: 'Update Status',
       message: `Change status to ${newStatus}?`,
       confirmText: 'Update',
     });
     if (!ok) return;
-    try {
-      // Use appropriate update function based on lead source
-      if (lead.source === 'channelPartner') {
-        await updateCPLead(leadId, { status: newStatus });
-      } else {
-        await updateLead(leadId, { status: newStatus });
-      }
-      setLead({ ...lead, status: newStatus });
-      Alert.alert('Success', 'Status updated successfully');
-    } catch (error) {
-      Alert.alert('Error', 'Failed to update status');
+    await commitStatus(newStatus);
+  };
+
+  // Android shows two sequential native dialogs: pick the date, then the time.
+  const onAndroidVisitChange = (event, picked) => {
+    if (event.type !== 'set' || !picked) {
+      setAndroidVisitMode(null);
+      return;
     }
+    if (androidVisitMode === 'date') {
+      const d = new Date(siteVisitDate);
+      d.setFullYear(picked.getFullYear(), picked.getMonth(), picked.getDate());
+      setSiteVisitDate(d);
+      setAndroidVisitMode('time');
+    } else {
+      const d = new Date(siteVisitDate);
+      d.setHours(picked.getHours(), picked.getMinutes(), 0, 0);
+      setAndroidVisitMode(null);
+      commitStatus(LEAD_STATUS.SITE_VISIT, { siteVisitAt: d.toISOString() });
+    }
+  };
+
+  // iOS inline picker updates the working value until the user taps Done.
+  const onIosVisitChange = (event, picked) => {
+    if (picked) setSiteVisitDate(picked);
+  };
+
+  const confirmSiteVisit = () => {
+    setSiteVisitPickerVisible(false);
+    commitStatus(LEAD_STATUS.SITE_VISIT, { siteVisitAt: siteVisitDate.toISOString() });
+  };
+
+  // Web <input type="datetime-local"> uses 'YYYY-MM-DDTHH:mm' in LOCAL time.
+  const toDatetimeLocalValue = (d) => {
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
   };
 
   const sanitizePhone = (phone) => (phone || '').replace(/[^\d+]/g, '');
@@ -233,6 +295,20 @@ const LeadDetailScreen = ({ route, navigation }) => {
             </TouchableOpacity>
           ))}
         </View>
+
+        {lead.status === LEAD_STATUS.SITE_VISIT && !!(lead.siteVisitAt || lead.nextFollowUp) && (
+          <View style={styles.visitInfoRow}>
+            <Ionicons name="location" size={18} color="#FF2D55" />
+            <Text style={styles.visitInfoText}>
+              Site Visit: {lead.siteVisitAt
+                ? formatVisitDateTime(lead.siteVisitAt)
+                : new Date(lead.nextFollowUp).toLocaleDateString()}
+            </Text>
+            <TouchableOpacity onPress={() => handleStatusChange(LEAD_STATUS.SITE_VISIT)}>
+              <Text style={styles.visitEditText}>Change</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       <View style={styles.section}>
@@ -262,7 +338,7 @@ const LeadDetailScreen = ({ route, navigation }) => {
                 <View style={styles.nextFollowUp}>
                   <Ionicons name="calendar" size={14} color="#FF9500" />
                   <Text style={styles.nextFollowUpText}>
-                    Next: {new Date(followUp.nextFollowUpDate).toLocaleDateString()}
+                    Next: {new Date(followUp.nextFollowUpDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                   </Text>
                 </View>
               )}
@@ -289,6 +365,68 @@ const LeadDetailScreen = ({ route, navigation }) => {
           <Text style={styles.actionButtonText}>Add Follow-up</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Android: sequential native date -> time dialogs for the Site Visit. */}
+      {Platform.OS === 'android' && androidVisitMode && (
+        <DateTimePicker
+          value={siteVisitDate}
+          mode={androidVisitMode}
+          display="default"
+          onChange={onAndroidVisitChange}
+        />
+      )}
+
+      {/* iOS & Web: modal with an inline datetime picker (web uses a native input). */}
+      <Modal
+        visible={Platform.OS !== 'android' && siteVisitPickerVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSiteVisitPickerVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Schedule Site Visit</Text>
+
+            {Platform.OS === 'web' ? (
+              <input
+                type="datetime-local"
+                value={toDatetimeLocalValue(siteVisitDate)}
+                onChange={(e) => {
+                  if (e.target.value) setSiteVisitDate(new Date(e.target.value));
+                }}
+                style={{
+                  padding: 12,
+                  fontSize: 16,
+                  borderRadius: 8,
+                  border: '1px solid #ddd',
+                  backgroundColor: '#fff',
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  marginBottom: 16,
+                }}
+              />
+            ) : (
+              <DateTimePicker
+                value={siteVisitDate}
+                mode="datetime"
+                display="inline"
+                onChange={onIosVisitChange}
+                style={styles.iosPicker}
+              />
+            )}
+
+            <TouchableOpacity style={styles.doneButton} onPress={confirmSiteVisit}>
+              <Text style={styles.doneButtonText}>Confirm Visit</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.cancelModalButton}
+              onPress={() => setSiteVisitPickerVisible(false)}
+            >
+              <Text style={styles.cancelModalText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 };
@@ -504,6 +642,68 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#007AFF',
     marginLeft: 8,
+  },
+  visitInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    padding: 12,
+    backgroundColor: '#FFF0F3',
+    borderRadius: 8,
+  },
+  visitInfoText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#FF2D55',
+    marginLeft: 8,
+  },
+  visitEditText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#007AFF',
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  modalContent: {
+    backgroundColor: '#fff',
+    padding: 20,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#1a1a1a',
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  iosPicker: {
+    alignSelf: 'center',
+  },
+  doneButton: {
+    backgroundColor: '#007AFF',
+    paddingVertical: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  doneButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  cancelModalButton: {
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  cancelModalText: {
+    color: '#666',
+    fontSize: 16,
   },
 });
 

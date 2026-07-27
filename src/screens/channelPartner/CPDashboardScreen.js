@@ -4,6 +4,7 @@ import { db } from '../../../firebaseConfig';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
+import { formatVisitDateTime } from '../../constants/constants';
 
 const PAGE_SIZE = 10;
 
@@ -108,9 +109,6 @@ const CPDashboardScreen = ({ navigation }) => {
     <View style={styles.leadItem}>
       <View style={styles.leadHeader}>
         <Text style={styles.leadName}>{item.leadName}</Text>
-        <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) }]}>
-          <Text style={styles.statusText}>{getStatusLabel(item.status)}</Text>
-        </View>
       </View>
       <View style={styles.leadDetails}>
         <View style={styles.detailRow}>
@@ -133,10 +131,14 @@ const CPDashboardScreen = ({ navigation }) => {
           <Ionicons name="calendar-outline" size={16} color="#666" />
           <Text style={styles.detailText}>{formatDate(item.createdAt)}</Text>
         </View>
-        {!!item.assignedTo && (
+        {item.status === 'Site Visit' && !!(item.siteVisitAt || item.nextFollowUp) && (
           <View style={styles.detailRow}>
-            <Ionicons name="person-outline" size={16} color="#007AFF" />
-            <Text style={[styles.detailText, styles.assignedText]}>Assigned to Executive</Text>
+            <Ionicons name="location" size={16} color="#FF2D55" />
+            <Text style={[styles.detailText, { color: '#FF2D55', fontWeight: '600' }]}>
+              Site Visit: {item.siteVisitAt
+                ? formatVisitDateTime(item.siteVisitAt)
+                : new Date(item.nextFollowUp).toLocaleDateString()}
+            </Text>
           </View>
         )}
       </View>
