@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Platform, StatusBar, FlatList, Alert, Button } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, StatusBar, FlatList, Alert, Button } from 'react-native';
 import { db } from '../../../firebaseConfig';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
@@ -187,94 +187,99 @@ const CPDashboardScreen = ({ navigation }) => {
     );
   }
 
+  const renderListHeader = () => (
+    <View style={[styles.content, isWeb && styles.webContent]}>
+      {/* Header */}
+      <View style={styles.header}>
+        <View style={styles.headerLeft}>
+          <Text style={styles.title}>Channel Partner Dashboard</Text>
+          <Text style={styles.subtitle}>Welcome, {userData?.name}</Text>
+          {userData?.status === 'pending' && (
+            <View style={styles.pendingBadge}>
+              <Text style={styles.pendingText}>Account Pending Approval</Text>
+            </View>
+          )}
+        </View>
+        {Platform.OS === 'web' ? (
+          <Button 
+            title="Logout" 
+            onPress={handleLogout}
+            color="#007AFF"
+          />
+        ) : (
+          <TouchableOpacity 
+            style={styles.logoutButton}
+            onPress={handleLogout}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="log-out-outline" size={24} color="#fff" />
+            <Text style={styles.logoutText}>Logout</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* Stats Cards */}
+      <View style={styles.statsContainer}>
+        <TouchableOpacity 
+          style={styles.statCard}
+          onPress={() => navigation.navigate('CPAllLeads')}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.statNumber}>{stats.total}</Text>
+          <Text style={styles.statLabel}>Total Leads</Text>
+        </TouchableOpacity>
+        <View style={[styles.statCard, styles.convertedCard]}>
+          <Text style={[styles.statNumber, styles.whiteText]}>{stats.converted}</Text>
+          <Text style={[styles.statLabel, styles.whiteText]}>Converted</Text>
+        </View>
+        <View style={[styles.statCard, styles.newCard]}>
+          <Text style={[styles.statNumber, styles.whiteText]}>{stats.new}</Text>
+          <Text style={[styles.statLabel, styles.whiteText]}>New</Text>
+        </View>
+      </View>
+
+      {/* Action Buttons */}
+      <View style={styles.actionButtons}>
+        <TouchableOpacity 
+          style={[styles.actionButton, userData?.status !== 'approved' && styles.disabledButton]}
+          onPress={() => navigation.navigate('Submit Lead')}
+          disabled={userData?.status !== 'approved'}
+        >
+          <Ionicons name="add-circle-outline" size={24} color="#fff" />
+          <Text style={styles.actionButtonText}>Submit New Lead</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Leads Section Header */}
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>My Leads</Text>
+        <Text style={styles.leadCount}>{leads.length} leads</Text>
+      </View>
+    </View>
+  );
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      {leads.length === 0 ? (
         <View style={[styles.content, isWeb && styles.webContent]}>
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={styles.title}>Channel Partner Dashboard</Text>
-              <Text style={styles.subtitle}>Welcome, {userData?.name}</Text>
-              {userData?.status === 'pending' && (
-                <View style={styles.pendingBadge}>
-                  <Text style={styles.pendingText}>Account Pending Approval</Text>
-                </View>
-              )}
-            </View>
-            {Platform.OS === 'web' ? (
-              <Button 
-                title="Logout" 
-                onPress={handleLogout}
-                color="#007AFF"
-              />
-            ) : (
-              <TouchableOpacity 
-                style={styles.logoutButton}
-                onPress={handleLogout}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="log-out-outline" size={24} color="#fff" />
-                <Text style={styles.logoutText}>Logout</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Stats Cards */}
-          <View style={styles.statsContainer}>
-            <View style={styles.statCard}>
-              <Text style={styles.statNumber}>{stats.total}</Text>
-              <Text style={styles.statLabel}>Total Leads</Text>
-            </View>
-            <View style={[styles.statCard, styles.convertedCard]}>
-              <Text style={[styles.statNumber, styles.whiteText]}>{stats.converted}</Text>
-              <Text style={[styles.statLabel, styles.whiteText]}>Converted</Text>
-            </View>
-            <View style={[styles.statCard, styles.newCard]}>
-              <Text style={[styles.statNumber, styles.whiteText]}>{stats.new}</Text>
-              <Text style={[styles.statLabel, styles.whiteText]}>New</Text>
-            </View>
-          </View>
-
-          {/* Action Buttons */}
-          <View style={styles.actionButtons}>
-            <TouchableOpacity 
-              style={[styles.actionButton, userData?.status !== 'approved' && styles.disabledButton]}
-              onPress={() => navigation.navigate('Submit Lead')}
-              disabled={userData?.status !== 'approved'}
-            >
-              <Ionicons name="add-circle-outline" size={24} color="#fff" />
-              <Text style={styles.actionButtonText}>Submit New Lead</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Leads List */}
-          <View style={styles.leadsSection}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>My Leads</Text>
-              <Text style={styles.leadCount}>{leads.length} leads</Text>
-            </View>
-            
-            {leads.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Ionicons name="document-text-outline" size={48} color="#ccc" />
-                <Text style={styles.emptyText}>No leads submitted yet</Text>
-                <Text style={styles.emptySubtext}>Start by submitting your first lead</Text>
-              </View>
-            ) : (
-              <FlatList
-                data={pageLeads}
-                renderItem={renderLeadItem}
-                keyExtractor={(item) => item.id}
-                scrollEnabled={false}
-                contentContainerStyle={styles.leadsList}
-                ListFooterComponent={renderPagination}
-              />
-            )}
+          {renderListHeader()}
+          <View style={styles.emptyState}>
+            <Ionicons name="document-text-outline" size={48} color="#ccc" />
+            <Text style={styles.emptyText}>No leads submitted yet</Text>
+            <Text style={styles.emptySubtext}>Start by submitting your first lead</Text>
           </View>
         </View>
-      </ScrollView>
+      ) : (
+        <FlatList
+          data={pageLeads}
+          renderItem={renderLeadItem}
+          keyExtractor={(item) => item.id}
+          ListHeaderComponent={renderListHeader}
+          ListFooterComponent={renderPagination}
+          contentContainerStyle={styles.leadsList}
+        />
+      )}
     </View>
   );
 };
@@ -288,9 +293,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  scrollContent: {
-    flexGrow: 1,
   },
   content: {
     padding: 20,

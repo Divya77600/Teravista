@@ -17,6 +17,7 @@ import CPLoginScreen from '../screens/channelPartner/CPLoginScreen';
 import CPRegistrationScreen from '../screens/channelPartner/CPRegistrationScreen';
 import CPDashboardScreen from '../screens/channelPartner/CPDashboardScreen';
 import CPLeadSubmissionScreen from '../screens/channelPartner/CPLeadSubmissionScreen';
+import CPAllLeadsScreen from '../screens/channelPartner/CPAllLeadsScreen';
 import CPWebOnlyScreen from '../screens/channelPartner/CPWebOnlyScreen';
 
 // Admin Screens
@@ -271,6 +272,11 @@ const AppNavigator = () => {
                 options={{ headerShown: false }}
               />
             )}
+            <Stack.Screen
+              name="CPAllLeads"
+              component={CPAllLeadsScreen}
+              options={{ headerShown: false }}
+            />
           </>
         ) : (
           <>
